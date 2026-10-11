@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Database, ChevronRight, ChevronDown, Table2, Columns3 } from "lucide-react";
 import PanelCard from "./PanelCard";
-import { databaseSchema } from "../../data/mockData";
+
+const API_BASE = "http://localhost:8000";
 
 function TableNode({ table }) {
-  const [open, setOpen] = useState(true);
-
+  const [open, setOpen] = useState(false);
   return (
     <div>
       <button
@@ -16,14 +16,10 @@ function TableNode({ table }) {
         <Table2 size={14} className="text-slate-400" />
         {table.name}
       </button>
-
       {open && (
         <ul className="ml-14 space-y-1 border-l border-slate-100 pl-3">
           {table.columns.map((col) => (
-            <li
-              key={col.name}
-              className="flex items-center gap-1.5 py-1 text-sm text-slate-500"
-            >
+            <li key={col.name} className="flex items-center gap-1.5 py-1 text-sm text-slate-500">
               <Columns3 size={13} className="text-slate-300" />
               {col.name}
               {col.tag && (
@@ -40,18 +36,23 @@ function TableNode({ table }) {
 }
 
 export default function DatabaseSchemaCard() {
+  const [schema, setSchema] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/schema`)
+      .then((res) => res.json())
+      .then(setSchema)
+      .catch(() => setSchema(null))
+      .finally(() => setLoading(false));
+  }, []);
+
   return (
-    <PanelCard
-      icon={Database}
-      title="Database Schema"
-      action={
-        <button className="text-xs font-medium text-brand-600 hover:underline">
-          View All
-        </button>
-      }
-    >
-      {databaseSchema.map((schema) => (
-        <div key={schema.schema}>
+    <PanelCard icon={Database} title="Database Schema">
+      {loading && <p className="text-sm text-slate-400">Loading schema...</p>}
+      {!loading && !schema && <p className="text-sm text-slate-400">Couldn't load schema.</p>}
+      {schema && (
+        <div>
           <p className="flex items-center gap-1.5 py-1 text-sm font-semibold text-slate-700">
             <ChevronDown size={14} />
             {schema.schema}
@@ -62,7 +63,7 @@ export default function DatabaseSchemaCard() {
             ))}
           </div>
         </div>
-      ))}
+      )}
     </PanelCard>
   );
 }

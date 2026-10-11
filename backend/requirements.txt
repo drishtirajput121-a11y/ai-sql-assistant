@@ -1,0 +1,18 @@
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+sqlalchemy==2.0.35
+psycopg2-binary==2.9.9
+pydantic==2.9.2
+pydantic-settings==2.5.2
+python-dotenv==1.0.1
+openai==1.51.0
+sqlglot==25.24.4
+numpy==1.26.4
+
+# Local embeddings model — free, no extra API key needed.
+# See app/rag/embeddings.py for why we picked this over a paid embeddings API.
+sentence-transformers==3.1.1
+
+# Only needed if you set up migrations for the app's own tables
+# (query history, sessions) — optional for a college project.
+alembic==1.13.3

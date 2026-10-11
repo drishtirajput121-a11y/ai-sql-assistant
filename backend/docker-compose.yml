@@ -1,0 +1,33 @@
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: appuser
+      POSTGRES_PASSWORD: apppassword
+      POSTGRES_DB: sample_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Drop .sql files here to auto-run on first startup — good place
+      # for a sample_data.sql seeding your demo tables (customers, orders, etc.)
+      - ./seed:/docker-entrypoint-initdb.d
+
+  backend:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Overrides .env so the backend reaches the "postgres" service by
+      # its Docker network name rather than localhost, AND connects
+      # through the READ-ONLY role created in seed/02_readonly_role.sql
+      # — not the admin "appuser" role used only to seed data above.
+      TARGET_DATABASE_URL: postgresql://readonly_user:readonly_password@postgres:5432/sample_db
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+
+volumes:
+  pgdata:
