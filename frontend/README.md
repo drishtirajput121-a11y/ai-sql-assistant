@@ -1,17 +1,48 @@
 # AI SQL Assistant — Frontend
 
-React + Tailwind CSS frontend for the AI SQL Assistant project, matching the
-UI design. Currently wired to mock data in `src/data/mockData.js` — swap
-those with real calls to the FastAPI backend when it's ready.
+React + Tailwind CSS frontend for the AI SQL Assistant project. Built with
+Vite, Recharts, and Lucide React, and connected out of the box to the FastAPI
+backend (`http://localhost:8000`).
 
-## Setup
+## Setup & Running with Vite
+
+### Prerequisites
+- Node.js version 18.0.0 or higher (`node -v`)
+- npm version 9.0.0 or higher (`npm -v`)
+
+### Steps
 
 ```bash
+# 1. Install dependencies
 npm install
+
+# 2. Start Vite development server (with Hot Module Replacement)
 npm run dev
 ```
 
-Then open the URL Vite prints (usually `http://localhost:5173`).
+Then open the URL printed by Vite in your browser:
+👉 **`http://localhost:5173`**
+
+### Available Scripts
+
+- `npm run dev`: Starts Vite local dev server with lightning-fast HMR at `http://localhost:5173`.
+- `npm run build`: Bundles the React application into production assets inside `dist/`.
+- `npm run preview`: Serves the production build locally at `http://localhost:4173` for testing.
+
+### Vite Configuration (`vite.config.js`)
+Configured to use `@vitejs/plugin-react` and fixed to port `5173` to match the FastAPI CORS whitelist (`FRONTEND_ORIGIN`):
+
+```js
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    port: 5173,
+  },
+});
+```
 
 ## Folder structure
 
@@ -45,21 +76,12 @@ src/
 
 ## Connecting to the backend
 
-In `src/App.jsx`, `handleSend` is where a user's typed question should be
-sent to the backend, e.g.:
+The frontend is already configured to communicate with the FastAPI backend at `http://localhost:8000` (defined as `API_BASE` in `src/App.jsx`).
 
-```js
-const handleSend = async (message) => {
-  const res = await fetch("/api/query", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message }),
-  });
-  const data = await res.json();
-  // update state with data.sql, data.rows, data.chart, etc.
-};
-```
-
-Each card (`SQLBlock`, `ResultsTable`, `ResultsChart`, `QueryDetailsCard`,
-etc.) takes plain props/data, so once the backend returns real data you just
-pass it down instead of the mock values.
+Endpoints consumed:
+- `POST /api/query`: Sends user prompts with session ID, receives generated SQL, AST validation status, execution rows/columns, automatic chart config, and explanation.
+- `GET /api/history`: Populates the Query History sidebar and drawer.
+- `GET /api/schema`: Fetches real-time introspected database tables, columns, and keys.
+- `POST /api/optimize`: Requests query execution plan suggestions and index recommendations.
+- `POST /api/explain-simple`: Requests plain-English conceptual breakdowns of SQL queries.
+- `GET /api/rate-limit`: Displays remaining daily queries and reset timers.

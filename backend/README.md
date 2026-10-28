@@ -8,7 +8,7 @@ automatic chart selection, conversational context, and query history.
 
 ```bash
 cp .env.example .env
-# edit .env and set ANTHROPIC_API_KEY
+# edit .env and set OPENROUTER_API_KEY
 
 docker compose up --build
 ```
@@ -31,7 +31,7 @@ psql -U your_admin_user -d your_db -f seed/01_schema_and_seed_data.sql
 psql -U your_admin_user -d your_db -f seed/02_readonly_role.sql
 
 cp .env.example .env
-# edit .env: set ANTHROPIC_API_KEY and TARGET_DATABASE_URL
+# edit .env: set OPENROUTER_API_KEY and TARGET_DATABASE_URL
 
 uvicorn app.main:app --reload
 ```
@@ -72,7 +72,7 @@ in order:
 
 ## Why these specific choices
 
-- **No LangChain** — raw Anthropic API calls + hand-written retrieval.
+- **No LangChain** — raw OpenRouter/OpenAI API calls + hand-written retrieval.
   Slightly more code, but every piece is something you wrote and can
   explain line-by-line in a viva, rather than "the framework does that part."
 - **Local embeddings (`sentence-transformers`)**, not a paid embeddings
