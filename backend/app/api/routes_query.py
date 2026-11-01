@@ -17,8 +17,11 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_app_db
 from app.db.models import QueryHistory
-from app.schemas.query import QueryRequest, QueryResponse, ValidationResult, QueryDetails, ChartConfig
-from app.sql import generator, validator, executor, schema_introspector
+from app.schemas.query import (
+    QueryRequest, QueryResponse, ValidationResult, QueryDetails, ChartConfig, WriteConfirmation,
+)
+from app.sql import generator, validator, executor, schema_introspector, write_validator, pending_writes
+from app.config import settings
 from app.viz import chart_selector
 from app.core import llm_client
 from app.context import conversation_memory
@@ -48,7 +51,6 @@ def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
         )
 
     # 1. RAG retrieval + SQL generation
-        # 1. RAG retrieval + SQL generation
     generation = generator.generate_sql_for_question(question, session_id)
 
     if generation.is_ambiguous:
@@ -65,6 +67,12 @@ def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
             tables_used=[],
             history_id="",
         )
+
+    # 1b. Does the user want to CHANGE data (INSERT/UPDATE/DELETE)? Those never
+    #     run here. They're validated, stored server-side, and sent back with a
+    #     confirmation request — see routes_write.py for what "Yes" does.
+    if write_validator.classify_sql(generation.sql) == "write":
+        return _propose_write(question, session_id, generation, db)
 
     # 2. Validate before anything touches the real database
     allowed_tables = set(schema_introspector.get_all_table_names())
@@ -143,4 +151,81 @@ def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
         ),
         tables_used=generation.tables_used,
         history_id=history_row.id,
+    )
+
+
+def _propose_write(question: str, session_id: str, generation, db: Session) -> QueryResponse:
+    """Validate a data-changing statement and ask the user before doing anything."""
+    allowed_tables = set(schema_introspector.get_all_table_names())
+    check = write_validator.validate_write_sql(generation.sql, allowed_tables)
+
+    if not check.passed:
+        row = QueryHistory(
+            session_id=session_id,
+            question=question,
+            generated_sql=generation.sql,
+            is_blocked=True,
+            block_reason=check.message,
+            tables_used=",".join(generation.tables_used),
+        )
+        db.add(row)
+        db.commit()
+        return QueryResponse(
+            intro="I generated a statement that changes data, but it didn't pass the safety checks, so I didn't run it.",
+            sql=generation.sql,
+            validation=ValidationResult(passed=False, message=check.message),
+            columns=[],
+            rows=[],
+            chart=ChartConfig(chart_type="table"),
+            explanation="",
+            details=QueryDetails(database="PostgreSQL", execution_time_ms=0, rows_returned=0),
+            tables_used=generation.tables_used,
+            history_id=row.id,
+        )
+
+    estimated = write_validator.estimate_affected_rows(check.statement)
+
+    # Logged right away (counts toward the daily limit, appears in History).
+    # Starts as "not run"; routes_write.confirm flips it to executed / cancelled.
+    row = QueryHistory(
+        session_id=session_id,
+        question=question,
+        generated_sql=generation.sql,
+        is_blocked=True,
+        block_reason="Data-changing request — waiting for confirmation, so it has not run.",
+        tables_used=",".join(generation.tables_used),
+    )
+    db.add(row)
+    db.commit()
+
+    pending = pending_writes.create(
+        session_id=session_id,
+        sql=generation.sql,
+        statement_type=check.statement_type,
+        tables=check.tables,
+        history_id=row.id,
+    )
+
+    return QueryResponse(
+        intro=f"This request would change data in your database ({check.statement_type}). I haven't run anything yet.",
+        sql=generation.sql,
+        validation=ValidationResult(passed=True, message=check.message),
+        columns=[],
+        rows=[],
+        chart=ChartConfig(chart_type="table"),
+        explanation="",
+        details=QueryDetails(
+            database="PostgreSQL", execution_time_ms=0, rows_returned=0, query_type="Write (needs confirmation)"
+        ),
+        tables_used=generation.tables_used,
+        history_id=row.id,
+        confirmation=WriteConfirmation(
+            token=pending.token,
+            statement_type=check.statement_type,
+            tables=check.tables,
+            estimated_rows=estimated,
+            affects_all_rows=check.affects_all_rows,
+            write_enabled=settings.write_database_url is not None and settings.write_database_url != "",
+            expires_in_seconds=settings.write_confirmation_ttl_seconds,
+        ),
     )

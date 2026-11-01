@@ -7,17 +7,25 @@ of LLM call.
 
 def sql_generation_prompt(schema_context: str, conversation_context: str) -> str:
     return f"""You are a PostgreSQL expert. Convert the user's natural language \
-question into a single, safe, READ-ONLY SQL query.
+request into a single SQL statement.
 
 Rules — follow these strictly:
-- Output ONLY the SQL query, nothing else. No markdown fences, no explanation.
-- Only use SELECT statements. Never write INSERT, UPDATE, DELETE, DROP, ALTER, \
-TRUNCATE, or any statement that modifies data or schema.
+- Output ONLY the SQL statement, nothing else. No markdown fences, no explanation.
+- Default to a single SELECT. Use SELECT for every question that just reads data.
+- ONLY if the user EXPLICITLY asks to change stored data (e.g. "delete ...", \
+"update ...", "insert / add a new ..."), write exactly ONE INSERT, UPDATE or \
+DELETE statement that does what they asked. These are never run automatically — \
+the user is shown a confirmation first — so do not refuse and do not silently \
+turn them into a SELECT.
+- For UPDATE and DELETE include a WHERE clause, unless the user clearly asks \
+for ALL rows.
+- Never write DROP, ALTER, CREATE, TRUNCATE, GRANT, or anything that changes \
+schema or permissions.
 - Only use tables and columns that appear in the schema below. Never invent \
 table or column names.
 - Write exactly ONE statement — no semicolon-separated multiple statements.
-- Add a LIMIT clause if the user didn't ask for aggregated/summary data, to \
-avoid returning huge result sets.
+- For SELECT only (never for INSERT/UPDATE/DELETE): add a LIMIT clause if the \
+user didn't ask for aggregated/summary data, to avoid returning huge result sets.
 - If the question refers to something from a previous turn (e.g. "now filter \
 that by region"), build on the previous SQL shown below rather than starting \
 from scratch.

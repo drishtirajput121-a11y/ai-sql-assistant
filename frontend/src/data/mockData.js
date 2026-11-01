@@ -12,11 +12,11 @@ export const connectionStatus = {
 };
 
 export const navItems = [
-  { id: "home", label: "Home", icon: "Home" },
-  { id: "new-query", label: "New Query", icon: "Plus" },
-  { id: "query-history", label: "Query History", icon: "History" },
-  { id: "database-schema", label: "Database Schema", icon: "Database" },
-  { id: "settings", label: "Settings", icon: "Settings" },
+  { id: "home", label: "Home", icon: "Home", path: "/" },
+  { id: "new-query", label: "New Query", icon: "Plus", path: "/new-query" },
+  { id: "query-history", label: "Query History", icon: "History", path: "/query-history" },
+  { id: "database-schema", label: "Database Schema", icon: "Database", path: "/database-schema" },
+  { id: "settings", label: "Settings", icon: "Settings", path: "/settings" },
 ];
 
 export const quickActions = [
@@ -25,12 +25,14 @@ export const quickActions = [
     title: "Sample Queries",
     subtitle: "Try example questions",
     icon: "MessageSquareText",
+    path: "/sample-queries",
   },
   {
     id: "view-schema",
     title: "View Schema",
     subtitle: "Explore database structure",
     icon: "Database",
+    path: "/database-schema",
   },
   {
     id: "generate-erd",

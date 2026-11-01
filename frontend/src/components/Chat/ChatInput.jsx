@@ -1,8 +1,19 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Paperclip, Send, ChevronDown } from "lucide-react";
 
-export default function ChatInput({ onSend }) {
+// prefill: text to drop into the box (e.g. a sample query or a past question).
+// onPrefillUsed: called once it has been applied so the parent can clear it.
+export default function ChatInput({ onSend, prefill, onPrefillUsed }) {
   const [value, setValue] = useState("");
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    if (!prefill) return;
+    setValue(prefill);
+    inputRef.current?.focus();
+    onPrefillUsed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefill]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -24,6 +35,7 @@ export default function ChatInput({ onSend }) {
       </button>
 
       <input
+        ref={inputRef}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         placeholder="Ask a question in natural language..."

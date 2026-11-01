@@ -10,7 +10,7 @@ Two separate database connections on purpose:
    validated SELECT queries via sql/executor.py.
 """
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker, declarative_base
 
 from app.config import settings
@@ -19,6 +19,25 @@ from app.config import settings
 app_engine = create_engine(settings.app_database_url, echo=False)
 AppSessionLocal = sessionmaker(bind=app_engine, autoflush=False, autocommit=False)
 Base = declarative_base()
+
+
+def ensure_app_schema_is_current() -> None:
+    """Lightweight migration for the app's own DB.
+
+    `Base.metadata.create_all()` creates missing TABLES but never adds new
+    COLUMNS to tables that already exist. If you already have an app_data.db
+    from before the `is_deleted` column was introduced, add it here instead of
+    forcing you to delete your history. (Use Alembic once this grows.)
+    """
+    inspector = inspect(app_engine)
+    if not inspector.has_table("query_history"):
+        return  # fresh DB — create_all() will build it with every column
+    existing = {c["name"] for c in inspector.get_columns("query_history")}
+    if "is_deleted" not in existing:
+        with app_engine.begin() as conn:
+            conn.execute(
+                text("ALTER TABLE query_history ADD COLUMN is_deleted BOOLEAN NOT NULL DEFAULT FALSE")
+            )
 
 
 def get_app_db():
@@ -39,4 +58,19 @@ target_engine = create_engine(
     # statement timeout, as a second line of defense alongside the
     # timeout set per-query in sql/executor.py.
     connect_args={"options": f"-c statement_timeout={settings.query_timeout_seconds * 1000}"},
+)
+
+
+# --- Write database (OPTIONAL, only used after the user clicks "Yes") ---
+# Separate engine + separate DB role from the read path on purpose: the
+# read-only role keeps making writes physically impossible for every normal
+# query, and this one is only ever reached through routes_write.confirm.
+write_engine = (
+    create_engine(
+        settings.write_database_url,
+        pool_pre_ping=True,
+        connect_args={"options": f"-c statement_timeout={settings.query_timeout_seconds * 1000}"},
+    )
+    if settings.write_database_url
+    else None
 )

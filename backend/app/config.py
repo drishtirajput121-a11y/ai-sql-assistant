@@ -16,6 +16,13 @@ class Settings(BaseSettings):
     # App's own database (query history, sessions)
     app_database_url: str = "sqlite:///./app_data.db"
 
+    # OPTIONAL: a separate DB role that can INSERT/UPDATE/DELETE (never DDL).
+    # Leave unset and the assistant stays strictly read-only: if the user asks
+    # for a change, they get the warning but "Yes" explains writes are disabled.
+    # Create the role with seed/03_write_role.sql.
+    write_database_url: str | None = None
+    write_confirmation_ttl_seconds: int = 300  # how long a pending "Yes/No" stays valid
+
     # LLM
     openrouter_api_key: str
     llm_model: str = "openai/gpt-4o-mini"

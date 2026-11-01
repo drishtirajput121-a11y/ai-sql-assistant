@@ -13,7 +13,7 @@ import sqlglot
 from sqlglot import exp
 from sqlalchemy import text
 
-from app.db.session import target_engine
+from app.db.session import target_engine, write_engine
 from app.config import settings
 
 
@@ -40,3 +40,25 @@ def execute_query(sql: str) -> tuple[list[str], list[dict], float]:
     elapsed_ms = (time.perf_counter() - start) * 1000
 
     return columns, rows, elapsed_ms
+
+
+class WriteDisabledError(RuntimeError):
+    """Raised when a confirmed write is attempted but WRITE_DATABASE_URL isn't set."""
+
+
+def execute_write(sql: str) -> tuple[int, float]:
+    """Runs ONE already-validated, user-confirmed INSERT/UPDATE/DELETE.
+
+    Returns (rows_affected, execution_time_ms). Everything happens in a single
+    transaction: if Postgres rejects any part (foreign-key violation, timeout,
+    missing privilege...) nothing is changed.
+    """
+    if write_engine is None:
+        raise WriteDisabledError("Write access is not configured on this server.")
+
+    start = time.perf_counter()
+    with write_engine.connect() as conn:
+        with conn.begin():  # commits on success, rolls back on any exception
+            result = conn.execute(text(sql))
+            affected = max(result.rowcount, 0)
+    return affected, (time.perf_counter() - start) * 1000

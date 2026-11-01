@@ -1,12 +1,13 @@
-import { useState } from "react";
 import { Database } from "lucide-react";
+import { useLocation, useNavigate } from "react-router-dom";
 import NavItem from "./NavItem";
 import QuickActions from "./QuickActions";
 import SidebarFooter from "./SidebarFooter";
 import { navItems } from "../../data/mockData";
 
 export default function Sidebar() {
-  const [activeItem, setActiveItem] = useState("home");
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
 
   return (
     <aside className="flex h-screen w-72 flex-shrink-0 flex-col bg-navy-950 px-4 py-6">
@@ -23,15 +24,15 @@ export default function Sidebar() {
         </div>
       </div>
 
-      {/* Nav */}
+      {/* Nav — the active item comes from the URL, so refresh / back / deep links all work */}
       <nav className="mt-8 flex flex-col gap-1">
         {navItems.map((item) => (
           <NavItem
             key={item.id}
             label={item.label}
             icon={item.icon}
-            active={activeItem === item.id}
-            onClick={() => setActiveItem(item.id)}
+            active={pathname === item.path}
+            onClick={() => navigate(item.path)}
           />
         ))}
       </nav>

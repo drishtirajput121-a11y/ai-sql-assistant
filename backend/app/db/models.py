@@ -37,6 +37,11 @@ class QueryHistory(Base):
 
     created_at = Column(DateTime, default=datetime.utcnow)
 
+    # Soft delete: "deleting" a history entry hides it from the History UI but
+    # keeps the row, so the 100-queries-per-day rate limit (which counts rows in
+    # this table) can't be reset by clearing history.
+    is_deleted = Column(Boolean, default=False, nullable=False)
+
 
 class UserSettings(Base):
     __tablename__ = "user_settings"

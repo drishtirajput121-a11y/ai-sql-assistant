@@ -8,7 +8,9 @@ const API_BASE = "http://localhost:8000";
 /* ---------- generic helpers ---------- */
 
 async function _json(res) {
-  const body = await res.json();
+  // Error responses aren't always JSON (e.g. a proxy 502 page), so don't let
+  // res.json() throw a confusing SyntaxError.
+  const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     // 429 comes back with { detail: { message, limit, used, reset_at } }
     const err = new Error(body?.detail?.message || body?.detail || `Server error ${res.status}`);
@@ -31,6 +33,10 @@ function _post(path, payload) {
   }).then(_json);
 }
 
+function _delete(path) {
+  return fetch(`${API_BASE}${path}`, { method: "DELETE" }).then(_json);
+}
+
 function _put(path, payload) {
   return fetch(`${API_BASE}${path}`, {
     method: "PUT",
@@ -47,14 +53,53 @@ export function runQuery(message, session_id) {
 }
 
 
-/* ---------- History ---------- */
-
-export function fetchHistory(session_id, limit = 20) {
-  return _get(`/api/history?session_id=${encodeURIComponent(session_id)}&limit=${limit}`);
+/**
+ * Answer a "this will change your data — continue?" prompt.
+ * confirm=true  -> server runs the statement it stored for this token.
+ * confirm=false -> cancels. Only the token is sent, never SQL.
+ */
+export function confirmWrite(token, session_id, confirm) {
+  return _post("/api/query/confirm", { token, session_id, confirm });
 }
 
-export function fetchHistoryItem(historyId) {
-  return _get(`/api/history/${encodeURIComponent(historyId)}`);
+
+/* ---------- History ---------- */
+
+/**
+ * List history for a session.
+ * opts: { limit = 20, offset = 0, q = "", status = "all" | "success" | "blocked" }
+ * (A bare number is still accepted as `limit` for older callers.)
+ */
+export function fetchHistory(session_id, opts = {}) {
+  const { limit = 20, offset = 0, q = "", status = "all" } =
+    typeof opts === "number" ? { limit: opts } : opts;
+  const params = new URLSearchParams({
+    session_id,
+    limit: String(limit),
+    offset: String(offset),
+    status,
+  });
+  if (q.trim()) params.set("q", q.trim());
+  return _get(`/api/history?${params}`);
+}
+
+export function fetchHistoryStats(session_id) {
+  return _get(`/api/history/stats?session_id=${encodeURIComponent(session_id)}`);
+}
+
+export function fetchHistoryItem(historyId, session_id) {
+  const qs = session_id ? `?session_id=${encodeURIComponent(session_id)}` : "";
+  return _get(`/api/history/${encodeURIComponent(historyId)}${qs}`);
+}
+
+export function deleteHistoryItem(historyId, session_id) {
+  return _delete(
+    `/api/history/${encodeURIComponent(historyId)}?session_id=${encodeURIComponent(session_id)}`
+  );
+}
+
+export function clearHistory(session_id) {
+  return _delete(`/api/history?session_id=${encodeURIComponent(session_id)}`);
 }
 
 

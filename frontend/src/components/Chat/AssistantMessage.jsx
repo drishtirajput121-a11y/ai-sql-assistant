@@ -1,4 +1,4 @@
-import { Sparkles } from "lucide-react";
+import { Sparkles, CheckCircle2 } from "lucide-react";
 import SQLBlock from "./SQLBlock";
 import ValidationBadge from "./ValidationBadge";
 import ResultsTable from "./ResultsTable";
@@ -11,7 +11,8 @@ function chartTitle(chart) {
 
 // data = the raw JSON response from POST /api/query on the backend
 export default function AssistantMessage({ data }) {
-  const { intro, sql, validation, columns, rows, chart, explanation } = data;
+  const { intro, sql, validation, columns, rows, chart, explanation, rows_affected } = data;
+  const wasWrite = rows_affected != null; // a confirmed INSERT/UPDATE/DELETE just ran
   const hasSql = Boolean(sql && sql.trim().length > 0);
   const showResults = validation.passed && rows && rows.length > 0;
   const showChart = showResults && chart && chart.chart_type !== "table";
@@ -25,8 +26,18 @@ export default function AssistantMessage({ data }) {
       <div className="flex-1 space-y-4">
         <p className="text-sm leading-relaxed text-slate-700">{intro}</p>
 
-        {hasSql && <SQLBlock sql={sql} />}
+        {hasSql && <SQLBlock sql={sql} readOnly={!wasWrite} />}
         {hasSql && <ValidationBadge passed={validation.passed} message={validation.message} />}
+
+        {wasWrite && (
+          <div className="flex items-start gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+            <CheckCircle2 size={16} className="mt-0.5 flex-shrink-0 text-emerald-600" />
+            <p>
+              <span className="font-medium">Change applied.</span>{" "}
+              {rows_affected} row{rows_affected === 1 ? "" : "s"} affected.
+            </p>
+          </div>
+        )}
 
         {showResults && (
           <>

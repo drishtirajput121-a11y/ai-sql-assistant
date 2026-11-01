@@ -20,6 +20,9 @@ services:
     env_file: ./backend/.env
     environment:
       TARGET_DATABASE_URL: postgresql://readonly_user:readonly_password@postgres:5432/sample_db
+      # Opt-in: uncomment to let the assistant run INSERT/UPDATE/DELETE after the
+      # user clicks "Yes" (needs seed/03_write_role.sql — see its header).
+      # WRITE_DATABASE_URL: postgresql://writer_user:writer_password@postgres:5432/sample_db
     ports:
       - "8000:8000"
     depends_on:

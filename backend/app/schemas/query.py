@@ -26,6 +26,17 @@ class QueryDetails(BaseModel):
     query_type: str = "Read Only"
 
 
+class WriteConfirmation(BaseModel):
+    """Present when the generated SQL changes data and is waiting for Yes / No."""
+    token: str                           # one-time id the browser sends back
+    statement_type: str                  # "INSERT" | "UPDATE" | "DELETE"
+    tables: list[str]
+    estimated_rows: Optional[int] = None  # None = couldn't be determined
+    affects_all_rows: bool = False       # UPDATE/DELETE without a real WHERE
+    write_enabled: bool = True           # False = server has no write role configured
+    expires_in_seconds: int = 300
+
+
 class QueryResponse(BaseModel):
     intro: str
     sql: str
@@ -37,8 +48,16 @@ class QueryResponse(BaseModel):
     details: QueryDetails
     tables_used: list[str]  # which tables RAG retrieval picked
     history_id: str
+    confirmation: Optional[WriteConfirmation] = None  # set => NOT executed yet, ask the user
+    rows_affected: Optional[int] = None               # set => a confirmed write just ran
 
 
 class QueryErrorResponse(BaseModel):
     error: str
     detail: str
+
+
+class ConfirmRequest(BaseModel):
+    token: str
+    session_id: str = "default"
+    confirm: bool  # True = "Yes, run it", False = "No, cancel"

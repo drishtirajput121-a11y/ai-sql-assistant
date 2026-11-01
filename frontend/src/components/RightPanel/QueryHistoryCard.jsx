@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { History, MessageSquare, ChevronRight } from "lucide-react";
 import PanelCard from "./PanelCard";
 
@@ -15,6 +16,7 @@ function formatTime(isoString) {
 export default function QueryHistoryCard({ sessionId, refreshKey }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
+  const navigate = useNavigate();
 
   useEffect(() => {
     let cancelled = false;
@@ -44,7 +46,10 @@ export default function QueryHistoryCard({ sessionId, refreshKey }) {
       <ul className="scrollbar-thin max-h-72 space-y-1 overflow-y-auto">
         {items.map((item) => (
           <li key={item.id}>
-            <button className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-slate-50">
+            <button
+              onClick={() => navigate(`/query-history?item=${encodeURIComponent(item.id)}`)}
+              className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-slate-50"
+            >
               <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
                 <MessageSquare size={15} />
               </span>

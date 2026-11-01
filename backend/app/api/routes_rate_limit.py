@@ -23,7 +23,11 @@ def _today_start() -> datetime:
 
 
 def get_daily_count(db: Session, session_id: str) -> int:
-    """Number of queries this session has run since midnight UTC."""
+    """Number of queries this session has run since midnight UTC.
+
+    Deliberately includes soft-deleted history rows — deleting history in the
+    UI must not give the user their daily quota back.
+    """
     return (
         db.query(func.count(QueryHistory.id))
         .filter(

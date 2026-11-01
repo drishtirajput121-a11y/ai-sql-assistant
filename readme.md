@@ -395,11 +395,16 @@ The demo schema contains 12 normalized e-commerce tables:
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `POST` | `/api/query` | Generates SQL, validates AST, executes read-only, and returns chart/table. |
-| `GET` | `/api/history` | Retrieves recent queries filtered by `session_id`. |
+| `GET` | `/api/history` | Lists a session's queries. Supports `q` (search), `status` (`all`/`success`/`blocked`), `limit`, `offset`; returns `total` for pagination. |
+| `GET` | `/api/history/stats` | Totals for the History page header (total / successful / blocked / avg execution ms). |
+| `GET` | `/api/history/{id}` | One history entry (pass `session_id` to scope it to its owner). |
+| `DELETE` | `/api/history/{id}` | Soft-deletes one entry (`session_id` required). Doesn't refund the daily rate limit. |
+| `DELETE` | `/api/history` | Soft-deletes every entry for a `session_id`. |
 | `GET` | `/api/schema` | Introspects tables, columns, and foreign keys. |
 | `POST` | `/api/schema/refresh` | Re-reads target DB schema and updates RAG embeddings. |
 | `POST` | `/api/optimize` | Provides database index tips and performance recommendations. |
 | `POST` | `/api/explain-simple` | Explains SQL logic in beginner-friendly language. |
+| `POST` | `/api/query/confirm` | Answers a "this will change your data — continue?" prompt. `confirm: true` runs the server-stored statement on the write role; `false` cancels. |
 | `GET` | `/api/samples` | Lists curated sample queries. |
 | `GET` | `/api/rate-limit` | Checks daily quota usage and reset countdown. |
 | `GET` | `/health` | Liveness check endpoint. |
@@ -457,3 +462,19 @@ Ensure `OPENROUTER_API_KEY` is populated in `backend/.env` with an active key th
 
 - **Drishti Rajput** — *AI SQL Assistant Project*
 - Built with [FastAPI](https://fastapi.tiangolo.com/), [React](https://react.dev/), [Vite](https://vitejs.dev/), and [Tailwind CSS](https://tailwindcss.com/).
+
+---
+
+## ⚠️ Data-changing requests (optional write path)
+
+Normal questions are still **SELECT-only** and run as `readonly_user`. If the user explicitly asks to change data
+("delete all records", "update the price of…"), the assistant **does not run anything**. It shows the generated SQL,
+the tables, an estimate of how many rows are affected, and a **No / Yes** choice.
+
+- **Off by default.** Writes only work if `WRITE_DATABASE_URL` points at a separate role created by
+  `backend/seed/03_write_role.sql` (row changes only — no DDL). Without it, "Yes" explains that writes are disabled.
+- **Server-side approval.** "Yes" sends only a one-time token (expires after 5 min, tied to the session). The server runs the statement
+  it stored, re-validated — never SQL from the browser.
+- **Still blocked entirely:** `DROP`, `ALTER`, `CREATE`, `TRUNCATE`, multiple statements, unknown tables/columns.
+- **All-or-nothing:** the statement runs in one transaction; a foreign-key error etc. leaves your data untouched.
+- Run the checks: `cd backend && pip install pytest && pytest tests/ -q`
