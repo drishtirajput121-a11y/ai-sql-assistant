@@ -1,12 +1,11 @@
-from fastapi import Depends, FastAPI
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.db.session import Base, app_engine, ensure_app_schema_is_current
 from app.db import models  # noqa: F401 — import so Base knows about the table
 from app.api import routes_query, routes_history, routes_schema, routes_explain
-from app.api import routes_settings, routes_samples, routes_rate_limit, routes_write, routes_auth
-from app.auth.deps import get_current_user
+from app.api import routes_settings, routes_samples, routes_rate_limit, routes_write
 
 # Create the app's own tables (query history, settings) on startup.
 # For anything beyond a college project, use Alembic migrations instead.
@@ -23,24 +22,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Public: sign up / log in. Everything else needs a valid JWT.
-app.include_router(routes_auth.router)
-
-_protected = [Depends(get_current_user)]
-for _router in (
-    routes_query.router,
-    routes_write.router,
-    routes_history.router,
-    routes_schema.router,
-    routes_explain.router,
-    routes_settings.router,
-    routes_samples.router,
-    routes_rate_limit.router,
-):
-    app.include_router(_router, dependencies=_protected)
-
-if settings.jwt_secret_key == "dev-only-insecure-secret-change-me":
-    print("WARNING: JWT_SECRET_KEY is not set — using an insecure development secret.")
+app.include_router(routes_query.router)
+app.include_router(routes_write.router)
+app.include_router(routes_history.router)
+app.include_router(routes_schema.router)
+app.include_router(routes_explain.router)
+app.include_router(routes_settings.router)
+app.include_router(routes_samples.router)
+app.include_router(routes_rate_limit.router)
 
 
 @app.get("/health")

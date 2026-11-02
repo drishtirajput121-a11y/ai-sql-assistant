@@ -14,7 +14,7 @@ export default function SQLBlock({ sql, readOnly = true }) {
   };
 
   return (
-    <div className={`overflow-hidden rounded-xl border ${readOnly ? "border-emerald-200" : "border-amber-300"}`}>
+    <div className={`min-w-0 overflow-hidden rounded-xl border ${readOnly ? "border-emerald-200" : "border-amber-300"}`}>
       <div className={`flex items-center justify-between px-4 py-2.5 ${readOnly ? "bg-emerald-50" : "bg-amber-50"}`}>
         <div className={`flex items-center gap-2 text-sm font-medium ${readOnly ? "text-emerald-700" : "text-amber-700"}`}>
           {readOnly ? <ShieldCheck size={16} /> : <ShieldAlert size={16} />}
@@ -29,14 +29,14 @@ export default function SQLBlock({ sql, readOnly = true }) {
         </button>
       </div>
 
-      <pre className="keep-light overflow-x-auto bg-slate-900 px-4 py-4 text-sm leading-relaxed text-slate-100">
+      <pre className="keep-light bg-slate-900 px-4 py-4 text-sm leading-relaxed text-slate-100">
         <code className="font-mono">
           {lines.map((line, i) => (
             <div key={i} className="flex">
               <span className="mr-4 w-4 flex-shrink-0 select-none text-right text-slate-600">
                 {i + 1}
               </span>
-              <span>{line}</span>
+              <span className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{line}</span>
             </div>
           ))}
         </code>

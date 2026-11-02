@@ -16,16 +16,6 @@ def _uuid() -> str:
     return str(uuid.uuid4())
 
 
-class User(Base):
-    __tablename__ = "users"
-
-    id = Column(String, primary_key=True, default=_uuid)
-    name = Column(String, nullable=False)
-    email = Column(String, unique=True, index=True, nullable=False)
-    password_hash = Column(String, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-
-
 class QueryHistory(Base):
     __tablename__ = "query_history"
 

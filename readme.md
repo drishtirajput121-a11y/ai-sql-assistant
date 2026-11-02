@@ -85,3 +85,27 @@ Endpoints consumed:
 - `POST /api/optimize`: Requests query execution plan suggestions and index recommendations.
 - `POST /api/explain-simple`: Requests plain-English conceptual breakdowns of SQL queries.
 - `GET /api/rate-limit`: Displays remaining daily queries and reset timers.
+
+
+---
+
+## 📥 Download CSV
+
+The **Download CSV** button on a result table saves the rows shown on screen (so at most your *Maximum Rows Returned* setting) as `<question>_<date>.csv`. It is built in the browser — nothing extra is sent to the server and the query is not re-run. The file opens correctly in Excel (UTF-8 BOM, CRLF) and text that starts with `=`, `+`, `-` or `@` is prefixed with `'` so a spreadsheet can't run it as a formula. Test: `cd frontend && node scripts/test-csv.mjs`.
+
+
+---
+
+## 🎯 How SQL accuracy works
+
+1. **Hybrid retrieval** — embeddings (meaning) + typo-tolerant name matching (`backend/app/rag/lexical.py`), so "ordersa" finds `orders` and `orders` beats `order_items`.
+2. **Whole schema for small databases** — up to `SCHEMA_FULL_CONTEXT_MAX_TABLES` (15) tables the model sees *every* table, relevant ones first, so a retrieval slip can't hide the right table. Larger schemas use top-k retrieval.
+3. **Deterministic** — `temperature=0`: the same question gives the same SQL.
+4. **A prompt that handles typos, "show all X" and joins** (`core/prompt_templates.py`); no forced `LIMIT` — your *Maximum Rows* setting caps results.
+5. **Self-repair** — if the SQL names a column that doesn't exist or Postgres rejects it, the model sees the error and retries once (`SQL_MAX_REPAIR_ATTEMPTS`, `0` disables). Safety blocks are never retried.
+6. **"Tables used" is read from the SQL itself**, not from retrieval.
+
+Tests: `cd backend && pytest tests/test_lexical.py -q`.
+
+### Restoring the sample data
+After experimenting with deletes: `cd backend && psql -U postgres -d sample_db -f seed/reset_sample_data.sql` (erases and re-seeds `sample_db`), then restart the backend.

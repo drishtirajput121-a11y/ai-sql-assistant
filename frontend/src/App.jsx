@@ -10,18 +10,13 @@ import QueryHistoryPage from "./pages/QueryHistoryPage";
 import DatabaseSchemaPage from "./pages/DatabaseSchemaPage";
 import SettingsPage from "./pages/SettingsPage";
 import SampleQueriesPage from "./pages/SampleQueriesPage";
-import LoginPage from "./pages/LoginPage";
-import SignupPage from "./pages/SignupPage";
-import { useAuth } from "./context/AuthContext";
-import { Loader2 } from "lucide-react";
+import { getSessionId } from "./utils/session";
 
 const MIN_PANEL_WIDTH = 280;
 const MAX_PANEL_WIDTH = 520;
 const DEFAULT_PANEL_WIDTH = 384;
 
-/** The signed-in app: sidebar, top bar and all pages. Only rendered for a logged-in user. */
-function AppShell() {
-  const { user } = useAuth();
+export default function App() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
 
@@ -37,9 +32,9 @@ function AppShell() {
   const [rightPanelWidth, setRightPanelWidth] = useState(DEFAULT_PANEL_WIDTH);
   const isResizing = useRef(false);
 
-  // History, the daily rate limit and follow-up questions are keyed by this id.
-  // Tying it to the account (not the browser) gives every user their own history.
-  const sessionId = `user-${user.id}`;
+  // Persisted in localStorage — ties history, rate limit and follow-up
+  // questions to this browser, and survives page refreshes.
+  const [sessionId] = useState(getSessionId);
 
   // Chat messages live here (not inside NewQueryPage) so the conversation
   // survives navigating to History / Settings and back.
@@ -162,40 +157,5 @@ function AppShell() {
         </main>
       </div>
     </div>
-  );
-}
-
-/**
- * Top-level routing: /login and /signup are public, everything else needs a login.
- * Logged-out visitors are sent to /login and returned to the page they wanted afterwards.
- */
-export default function App() {
-  const { isAuthenticated, checking } = useAuth();
-  const location = useLocation();
-
-  // Checking a saved token with the server — don't flash the login page at a logged-in user.
-  if (checking) {
-    return (
-      <div className="flex h-screen items-center justify-center bg-slate-50">
-        <Loader2 size={28} className="animate-spin text-brand-500" />
-      </div>
-    );
-  }
-
-  return (
-    <Routes>
-      <Route path="/login" element={isAuthenticated ? <Navigate to="/" replace /> : <LoginPage />} />
-      <Route path="/signup" element={isAuthenticated ? <Navigate to="/" replace /> : <SignupPage />} />
-      <Route
-        path="/*"
-        element={
-          isAuthenticated ? (
-            <AppShell />
-          ) : (
-            <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
-          )
-        }
-      />
-    </Routes>
   );
 }

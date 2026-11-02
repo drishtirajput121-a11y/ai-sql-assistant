@@ -36,7 +36,7 @@ export default function WriteConfirmCard({ data, state = "idle", error, cascade,
         <ShieldAlert size={16} className="text-amber-600" />
       </span>
 
-      <div className="flex-1 space-y-4">
+      <div className="min-w-0 flex-1 space-y-4">
         <div className="overflow-hidden rounded-2xl border border-amber-300 bg-amber-50/60">
           {/* Warning header */}
           <div className="flex items-start gap-3 px-5 pt-5">

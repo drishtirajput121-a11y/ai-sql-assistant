@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Database, ChevronRight, ChevronDown, Table2, Columns3 } from "lucide-react";
 import PanelCard from "./PanelCard";
 
-import { API_BASE, authFetch } from "../../services/api";
+const API_BASE = "http://localhost:8000";
 
 function TableNode({ table }) {
   const [open, setOpen] = useState(false);
@@ -40,7 +40,7 @@ export default function DatabaseSchemaCard() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    authFetch(`${API_BASE}/api/schema`)
+    fetch(`${API_BASE}/api/schema`)
       .then((res) => res.json())
       .then(setSchema)
       .catch(() => setSchema(null))

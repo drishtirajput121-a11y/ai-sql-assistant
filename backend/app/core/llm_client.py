@@ -17,10 +17,11 @@ _client = OpenAI(
 )
 
 
-def _ask(system_prompt: str, user_message: str, max_tokens: int = 1024) -> str:
+def _ask(system_prompt: str, user_message: str, max_tokens: int = 1024, temperature: float = 0.3) -> str:
     response = _client.chat.completions.create(
         model=settings.llm_model,
         max_tokens=max_tokens,
+        temperature=temperature,
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_message},
@@ -29,9 +30,18 @@ def _ask(system_prompt: str, user_message: str, max_tokens: int = 1024) -> str:
     return (response.choices[0].message.content or "").strip()
 
 
-def generate_sql(question: str, schema_context: str, conversation_context: str) -> str:
-    system_prompt = prompts.sql_generation_prompt(schema_context, conversation_context)
-    raw = _ask(system_prompt, question, max_tokens=512)
+def generate_sql(question: str, schema_context: str, conversation_context: str, hints: str = "") -> str:
+    system_prompt = prompts.sql_generation_prompt(schema_context, conversation_context, hints)
+    # temperature=0: the same question should give the same SQL every time. (The default
+    # of ~1.0 made answers vary between runs, which reads as "the AI is inaccurate".)
+    raw = _ask(system_prompt, question, max_tokens=700, temperature=0.0)
+    return _strip_code_fences(raw)
+
+
+def repair_sql(question: str, schema_context: str, bad_sql: str, error: str) -> str:
+    """One self-correction attempt: show the model its failed SQL + the error."""
+    system_prompt = prompts.sql_repair_prompt(schema_context, bad_sql, error)
+    raw = _ask(system_prompt, question, max_tokens=700, temperature=0.0)
     return _strip_code_fences(raw)
 
 

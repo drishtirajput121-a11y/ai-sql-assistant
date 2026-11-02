@@ -1,6 +1,11 @@
 // All mock data lives here. Replace these exports with real API calls
 // (e.g. fetch("/api/query") ) once the FastAPI backend is connected.
 
+export const currentUser = {
+  name: "Drishti Rajput",
+  initials: "D",
+};
+
 export const connectionStatus = {
   label: "Connected to PostgreSQL",
   connected: true,

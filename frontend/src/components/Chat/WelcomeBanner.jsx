@@ -1,15 +1,14 @@
 import { Sparkles, Database } from "lucide-react";
-import { useAuth } from "../../context/AuthContext";
+import { currentUser } from "../../data/mockData";
 
 export default function WelcomeBanner() {
-  const { user } = useAuth();
   return (
     <div className="relative flex items-center justify-between overflow-hidden rounded-2xl bg-gradient-to-r from-indigo-100 via-purple-100 to-pink-100 p-6">
       <div className="max-w-xl">
         <div className="flex items-center gap-2 text-brand-700">
           <Sparkles size={18} />
           <h2 className="text-lg font-semibold text-slate-800">
-            Welcome back, {user.name.split(" ")[0]}!
+            Welcome back, {currentUser.name.split(" ")[0]}!
           </h2>
         </div>
         <p className="mt-2 text-sm leading-relaxed text-slate-600">

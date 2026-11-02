@@ -19,7 +19,7 @@ function chartTitle(chart) {
 }
 
 // data = the raw JSON response from POST /api/query on the backend
-export default function AssistantMessage({ data }) {
+export default function AssistantMessage({ data, question }) {
   const { intro, sql, validation, columns, rows, chart, explanation, rows_affected, breakdown } = data;
   const { settings } = useSettings();
   const wasWrite = rows_affected != null; // a confirmed INSERT/UPDATE/DELETE just ran
@@ -40,8 +40,10 @@ export default function AssistantMessage({ data }) {
         <Sparkles size={16} className="text-brand-600" />
       </span>
 
-      <div className="flex-1 space-y-4">
-        <p className="text-sm leading-relaxed text-slate-700">{intro}</p>
+      {/* min-w-0: lets this column shrink to the available width. Without it, one long line
+          (e.g. SQL) stretches the whole center area and squeezes the right panel. */}
+      <div className="min-w-0 flex-1 space-y-4">
+        <p className="break-words text-sm leading-relaxed text-slate-700">{intro}</p>
 
         {hasSql &&
           (sqlOpen || wasWrite ? (
@@ -73,7 +75,7 @@ export default function AssistantMessage({ data }) {
 
         {showResults && (
           <>
-            <ResultsTable columns={columns} rows={rows} />
+            <ResultsTable columns={columns} rows={rows} question={question} />
 
             {chartable && (
               <div className="flex flex-wrap items-center gap-2">

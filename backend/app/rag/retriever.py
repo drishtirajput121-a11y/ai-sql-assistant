@@ -9,12 +9,12 @@ Table embeddings are computed once and cached; only the (cheap)
 question embedding is computed per-request.
 """
 
-import re
 from dataclasses import dataclass
 import numpy as np
 
 from app.sql.schema_introspector import get_schema, TableInfo
 from app.rag.embeddings import embed_texts, embed_text
+from app.rag.lexical import LexicalMatch, match_schema
 from app.config import settings
 
 _table_embeddings_cache: dict[str, np.ndarray] | None = None
@@ -46,28 +46,9 @@ def refresh_table_embeddings() -> None:
     _get_table_embeddings()
 
 
-def _name_variants(table_name: str) -> list[str]:
-    """Ways a person might write a table's name in a question:
-    'order_items' -> 'order items', 'order item'; 'orders' -> 'orders', 'order'."""
-    base = table_name.lower().replace("_", " ")
-    variants = {base}
-    if base.endswith("ies"):
-        variants.add(base[:-3] + "y")
-    elif base.endswith("s"):
-        variants.add(base[:-1])
-    else:
-        variants.add(base + "s")
-    return sorted(variants, key=len, reverse=True)
-
-
-def _name_match_length(question: str, table_name: str) -> int:
-    """Length of the longest spelling of the table name found in the question
-    as a whole word / phrase, or 0 if the question doesn't mention the table."""
-    q = " " + re.sub(r"[^a-z0-9]+", " ", question.lower().replace("_", " ")) + " "
-    for variant in _name_variants(table_name):
-        if f" {variant} " in q:
-            return len(variant)
-    return 0
+# How much typo-tolerant NAME matching counts next to embedding similarity.
+# (A table the user clearly named scores ~1.0 here, so it always clears the threshold.)
+LEXICAL_WEIGHT = 0.6
 
 
 @dataclass
@@ -80,6 +61,12 @@ class RetrievedTable:
 def retrieve_relevant_tables(
     question: str, top_k: int | None = None, similarity_threshold: float | None = None
 ) -> list[RetrievedTable]:
+    return retrieve_with_hints(question, top_k, similarity_threshold)[0]
+
+
+def retrieve_with_hints(
+    question: str, top_k: int | None = None, similarity_threshold: float | None = None
+) -> tuple[list[RetrievedTable], LexicalMatch]:
     """Returns tables relevant to the question, ranked by cosine similarity
     (a plain dot product, since embeddings are normalized).
 
@@ -98,31 +85,32 @@ def retrieve_relevant_tables(
     schema = get_schema()
     table_embeddings = _get_table_embeddings()
     if not table_embeddings:
-        return []
+        return [], LexicalMatch()
 
     question_vec = embed_text(question)
+    lexical = match_schema(question, schema)  # typo-tolerant name matching
 
-    scored = []
-    for name, vec in table_embeddings.items():
-        score = float(np.dot(question_vec, vec))
-        # Embeddings are fuzzy: "show all orders" can score `order_items` above `orders`.
-        # If the person literally names a table, that table goes first (longer / more
-        # specific names, e.g. "order items", beat shorter ones, e.g. "order").
-        matched = _name_match_length(question, name)
-        if matched:
-            score = 1.0 + matched / 100
-        scored.append(RetrievedTable(name=name, score=score, info=schema[name]))
+    # score = meaning (embedding) + names (string match). Embeddings alone confuse
+    # `orders` with `order_items` and ignore typos like "ordersa".
+    scored = [
+        RetrievedTable(
+            name=name,
+            score=float(np.dot(question_vec, vec)) + LEXICAL_WEIGHT * lexical.table_scores.get(name, 0.0),
+            info=schema[name],
+        )
+        for name, vec in table_embeddings.items()
+    ]
     scored.sort(key=lambda t: t.score, reverse=True)
 
     above_threshold = [t for t in scored if t.score >= similarity_threshold]
     if above_threshold:
-        return above_threshold[:top_k]
+        return above_threshold[:top_k], lexical
 
     # Nothing cleared the normal bar. If even the BEST match is very weak,
     # this probably isn't a database question at all (e.g. "hey", "thanks")
     # — return nothing so the caller can short-circuit before ever calling
     # the LLM, instead of confidently generating SQL for a random table.
     if scored and scored[0].score >= settings.schema_retrieval_min_floor:
-        return scored[:1]
+        return scored[:1], lexical
 
-    return []
+    return [], lexical

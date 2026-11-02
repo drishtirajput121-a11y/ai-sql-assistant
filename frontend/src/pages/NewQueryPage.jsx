@@ -119,8 +119,12 @@ export default function NewQueryPage({
 
   return (
     <>
+      {/* Center column = [scrolling messages] + [frozen input bar]. min-w-0 lets it shrink so a long
+          line can never push the right panel off-screen. */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <section className="scrollbar-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:p-6">
-        <WelcomeBanner />
+        {/* Only before the first message; once the chat starts it goes away. */}
+        {messages.length === 0 && <WelcomeBanner />}
 
         {messages.map((m) => (
           <div key={m.id} className="flex flex-col gap-4">
@@ -136,14 +140,19 @@ export default function NewQueryPage({
                 onAnswer={(yes) => handleConfirmAnswer(m.id, tokenFor(m), yes)}
               />
             ) : (
-              m.response && <AssistantMessage data={m.response} />
+              m.response && <AssistantMessage data={m.response} question={m.question} />
             )}
           </div>
         ))}
 
-        <div ref={bottomRef} className="flex-1" />
-        <ChatInput onSend={handleSend} prefill={prefill} onPrefillUsed={onPrefillUsed} />
+        <div ref={bottomRef} />
       </section>
+
+      {/* Frozen: never scrolls away with the conversation */}
+      <div className="flex-shrink-0 border-t border-slate-200 bg-slate-50 px-4 pb-4 pt-3 sm:px-6">
+        <ChatInput onSend={handleSend} prefill={prefill} onPrefillUsed={onPrefillUsed} />
+      </div>
+      </div>
 
       {limitModal && (
         <LimitReachedModal

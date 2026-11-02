@@ -13,6 +13,7 @@ of them in isolation.
 """
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import DataError, DBAPIError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from app.db.session import get_app_db
@@ -20,11 +21,9 @@ from app.db.models import QueryHistory
 from app.schemas.query import (
     QueryRequest, QueryResponse, ValidationResult, QueryDetails, ChartConfig, WriteConfirmation,
 )
-from app.sql import generator, validator, executor, schema_introspector, write_validator, pending_writes
+from app.sql import generator, validator, executor, schema_introspector, write_validator, pending_writes, sql_text
 from app.config import settings
 from app.api.routes_settings import get_user_prefs
-from app.auth.deps import get_current_user
-from app.db.models import User
 from app.viz import chart_selector
 from app.core import llm_client
 from app.context import conversation_memory
@@ -34,12 +33,33 @@ from datetime import timedelta
 router = APIRouter(prefix="/api", tags=["query"])
 
 
+def _db_error_line(exc: DBAPIError) -> str:
+    """First line of Postgres' own message, e.g. 'column "total" does not exist'."""
+    return str(getattr(exc, "orig", exc)).strip().splitlines()[0]
+
+
+def _is_fixable(validation_message: str) -> bool:
+    """Mistakes the model can correct when shown the error (wrong name, bad syntax) —
+    as opposed to safety blocks (DROP, multiple statements...) which must never be retried."""
+    return any(k in validation_message for k in ("unknown table", "unknown column", "failed to parse"))
+
+
+def _answer_line(rows: int, tables: list[str], cap: int, repaired: bool) -> str:
+    """What the user sees above the results (instead of echoing their own question back)."""
+    names = ", ".join(tables)
+    if rows == 0:
+        text = f"No rows found in {names}." if names else "No rows found."
+    else:
+        text = f"Found {rows:,} row{'s' if rows != 1 else ''}" + (f" from {names}." if names else ".")
+    if rows >= cap:
+        text += f" Showing the first {cap:,} — raise Maximum Rows in Settings to see more."
+    if repaired:
+        text += " (My first attempt had an error, so I corrected it automatically.)"
+    return text
+
+
 @router.post("/query", response_model=QueryResponse)
-def run_query(
-    payload: QueryRequest,
-    db: Session = Depends(get_app_db),
-    user: User = Depends(get_current_user),
-):
+def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
     question = payload.message
     session_id = payload.session_id
 
@@ -81,16 +101,73 @@ def run_query(
     if write_validator.classify_sql(generation.sql) == "write":
         return _propose_write(question, session_id, generation, db)
 
-    # 2. Validate before anything touches the real database
+    # The user's saved Settings: row cap, default chart type, database name.
+    prefs = get_user_prefs(db)
     allowed_tables = set(schema_introspector.get_all_table_names())
-    validation = validator.validate_sql(generation.sql, allowed_tables)
+
+    # 2 + 3. Validate, then execute (read-only, capped to the user's max rows, timed out).
+    # If the model made a FIXABLE mistake — a column that doesn't exist, a syntax error,
+    # Postgres rejecting the query — it is shown the error and gets another go (see
+    # settings.sql_max_repair_attempts). Safety blocks are never retried.
+    sql = generation.sql
+    repairs = 0
+    exec_error = None
+    while True:
+        exec_error = None
+        problem = None
+        validation = validator.validate_sql(sql, allowed_tables)
+
+        if validation.passed:
+            try:
+                columns, rows, elapsed_ms = executor.execute_query(sql, max_rows=prefs.max_rows)
+                break
+            except (ProgrammingError, DataError) as exc:  # bad column / syntax / type mismatch
+                problem = exec_error = _db_error_line(exc)
+            except DBAPIError as exc:  # timeout, connection trouble: rewriting the SQL won't help
+                exec_error = _db_error_line(exc)
+                break
+        elif _is_fixable(validation.message):
+            problem = validation.message
+
+        if problem is None or repairs >= settings.sql_max_repair_attempts:
+            break
+        repairs += 1
+        sql = llm_client.repair_sql(question, generation.schema_context, sql, problem)
+
+    generation.sql = sql
+    generation.tables_used = sql_text.tables_in_sql(sql, allowed_tables) or generation.tables_used
+
+    if exec_error:
+        history_row = QueryHistory(
+            session_id=session_id,
+            question=question,
+            generated_sql=sql,
+            is_blocked=True,
+            block_reason=f"Execution failed: {exec_error}",
+            tables_used=",".join(generation.tables_used),
+        )
+        db.add(history_row)
+        db.commit()
+        return QueryResponse(
+            intro="I wrote a query, but the database couldn't run it. Try rephrasing your question "
+            "or naming the table you mean.",
+            sql=sql,
+            validation=ValidationResult(passed=False, message=f"Database error: {exec_error}"),
+            columns=[],
+            rows=[],
+            chart=ChartConfig(chart_type="table"),
+            explanation="",
+            details=QueryDetails(database=prefs.database_display_name, execution_time_ms=0, rows_returned=0),
+            tables_used=generation.tables_used,
+            history_id=history_row.id,
+        )
 
     if not validation.passed:
         history_row = QueryHistory(
             session_id=session_id,
             question=question,
-            generated_sql=generation.sql,
-                        is_blocked=True,
+            generated_sql=sql,
+            is_blocked=True,
             block_reason=validation.message,
             tables_used=",".join(generation.tables_used),
         )
@@ -99,22 +176,16 @@ def run_query(
 
         return QueryResponse(
             intro="I generated a query but it didn't pass validation, so I didn't run it.",
-            sql=generation.sql,
+            sql=sql,
             validation=ValidationResult(passed=False, message=validation.message),
             columns=[],
             rows=[],
             chart=ChartConfig(chart_type="table"),
             explanation="",
-            details=QueryDetails(database="PostgreSQL", execution_time_ms=0, rows_returned=0),
+            details=QueryDetails(database=prefs.database_display_name, execution_time_ms=0, rows_returned=0),
             tables_used=generation.tables_used,
             history_id=history_row.id,
         )
-
-    # The user's saved Settings: row cap, default chart type, database name.
-    prefs = get_user_prefs(db, user.id)
-
-    # 3. Execute (read-only, limited to the user's max rows, timed out)
-    columns, rows, elapsed_ms = executor.execute_query(generation.sql, max_rows=prefs.max_rows)
 
     # 4. Pick a chart (bar / line / table — the user's default, when the data allows it)
     chart_choice = chart_selector.select_chart(
@@ -144,7 +215,7 @@ def run_query(
     db.refresh(history_row)
 
     return QueryResponse(
-        intro=f"Here are the results for: \"{question}\"",
+        intro=_answer_line(len(rows), generation.tables_used, prefs.max_rows, repairs > 0),
         sql=generation.sql,
         validation=ValidationResult(passed=True, message=validation.message),
         columns=columns,
