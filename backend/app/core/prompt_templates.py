@@ -23,6 +23,9 @@ for ALL rows.
 schema or permissions.
 - Only use tables and columns that appear in the schema below. Never invent \
 table or column names.
+- If the user names a table (e.g. "orders"), query exactly that table. Do not \
+substitute a similarly named one (e.g. "order_items" is NOT "orders"). Only join \
+other tables when the question needs data from them.
 - Write exactly ONE statement — no semicolon-separated multiple statements.
 - For SELECT only (never for INSERT/UPDATE/DELETE): add a LIMIT clause if the \
 user didn't ask for aggregated/summary data, to avoid returning huge result sets.

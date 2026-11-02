@@ -9,6 +9,7 @@ Table embeddings are computed once and cached; only the (cheap)
 question embedding is computed per-request.
 """
 
+import re
 from dataclasses import dataclass
 import numpy as np
 
@@ -45,6 +46,30 @@ def refresh_table_embeddings() -> None:
     _get_table_embeddings()
 
 
+def _name_variants(table_name: str) -> list[str]:
+    """Ways a person might write a table's name in a question:
+    'order_items' -> 'order items', 'order item'; 'orders' -> 'orders', 'order'."""
+    base = table_name.lower().replace("_", " ")
+    variants = {base}
+    if base.endswith("ies"):
+        variants.add(base[:-3] + "y")
+    elif base.endswith("s"):
+        variants.add(base[:-1])
+    else:
+        variants.add(base + "s")
+    return sorted(variants, key=len, reverse=True)
+
+
+def _name_match_length(question: str, table_name: str) -> int:
+    """Length of the longest spelling of the table name found in the question
+    as a whole word / phrase, or 0 if the question doesn't mention the table."""
+    q = " " + re.sub(r"[^a-z0-9]+", " ", question.lower().replace("_", " ")) + " "
+    for variant in _name_variants(table_name):
+        if f" {variant} " in q:
+            return len(variant)
+    return 0
+
+
 @dataclass
 class RetrievedTable:
     name: str
@@ -77,10 +102,16 @@ def retrieve_relevant_tables(
 
     question_vec = embed_text(question)
 
-    scored = [
-        RetrievedTable(name=name, score=float(np.dot(question_vec, vec)), info=schema[name])
-        for name, vec in table_embeddings.items()
-    ]
+    scored = []
+    for name, vec in table_embeddings.items():
+        score = float(np.dot(question_vec, vec))
+        # Embeddings are fuzzy: "show all orders" can score `order_items` above `orders`.
+        # If the person literally names a table, that table goes first (longer / more
+        # specific names, e.g. "order items", beat shorter ones, e.g. "order").
+        matched = _name_match_length(question, name)
+        if matched:
+            score = 1.0 + matched / 100
+        scored.append(RetrievedTable(name=name, score=score, info=schema[name]))
     scored.sort(key=lambda t: t.score, reverse=True)
 
     above_threshold = [t for t in scored if t.score >= similarity_threshold]

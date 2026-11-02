@@ -18,7 +18,8 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.db.session import get_app_db
-from app.db.models import UserSettings
+from app.auth.deps import get_current_user
+from app.db.models import User, UserSettings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -72,17 +73,17 @@ def get_user_prefs(db: Session, user_id: str = "default") -> SimpleNamespace:
 
 
 @router.get("")
-def get_settings(user_id: str = "default", db: Session = Depends(get_app_db)):
-    return _clean(_get_or_create(db, user_id))
+def get_settings(user: User = Depends(get_current_user), db: Session = Depends(get_app_db)):
+    return _clean(_get_or_create(db, user.id))
 
 
 @router.put("")
 def update_settings(
     payload: SettingsPayload,
-    user_id: str = "default",
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db),
 ):
-    row = _get_or_create(db, user_id)
+    row = _get_or_create(db, user.id)
     row.theme = payload.theme
     row.max_rows = payload.max_rows
     row.default_chart_type = payload.default_chart_type

@@ -23,6 +23,8 @@ from app.schemas.query import (
 from app.sql import generator, validator, executor, schema_introspector, write_validator, pending_writes
 from app.config import settings
 from app.api.routes_settings import get_user_prefs
+from app.auth.deps import get_current_user
+from app.db.models import User
 from app.viz import chart_selector
 from app.core import llm_client
 from app.context import conversation_memory
@@ -33,7 +35,11 @@ router = APIRouter(prefix="/api", tags=["query"])
 
 
 @router.post("/query", response_model=QueryResponse)
-def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
+def run_query(
+    payload: QueryRequest,
+    db: Session = Depends(get_app_db),
+    user: User = Depends(get_current_user),
+):
     question = payload.message
     session_id = payload.session_id
 
@@ -105,7 +111,7 @@ def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
         )
 
     # The user's saved Settings: row cap, default chart type, database name.
-    prefs = get_user_prefs(db)
+    prefs = get_user_prefs(db, user.id)
 
     # 3. Execute (read-only, limited to the user's max rows, timed out)
     columns, rows, elapsed_ms = executor.execute_query(generation.sql, max_rows=prefs.max_rows)

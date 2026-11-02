@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     schema_retrieval_min_floor: float = 0.15  # below THIS, treat it as not a data question at all
 
 
+    # Auth (JWT). Set JWT_SECRET_KEY in .env to a long random string:
+    #   python -c "import secrets; print(secrets.token_urlsafe(48))"
+    jwt_secret_key: str = "dev-only-insecure-secret-change-me"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 60 * 24 * 7  # 7 days
+
     # CORS
     frontend_origin: str = "http://localhost:5173"
 

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { fetchSettings, updateSettings } from "../services/api";
+import { useAuth } from "./AuthContext";
 
 export const DEFAULT_SETTINGS = {
   theme: "light",
@@ -43,6 +44,10 @@ export function SettingsProvider({ children }) {
     ...DEFAULT_SETTINGS,
     theme: readStoredTheme() || DEFAULT_SETTINGS.theme,
   }));
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const latest = useRef(settings);
@@ -52,12 +57,30 @@ export function SettingsProvider({ children }) {
     applyTheme(settings.theme);
   }, [settings.theme]);
 
+  // Settings belong to the logged-in user: load them on login, drop them on logout.
   useEffect(() => {
+    if (!userId) {
+      setSettings({ ...DEFAULT_SETTINGS, theme: readStoredTheme() || DEFAULT_SETTINGS.theme });
+      setLoaded(false);
+      setLoadFailed(false);
+      return;
+    }
+    setLoaded(false);
+    setLoadFailed(false);
     fetchSettings()
-      .then((data) => setSettings({ ...DEFAULT_SETTINGS, ...data }))
+      .then((data) => {
+        // The theme picked on this device (localStorage) always wins over the server copy.
+        // Otherwise a failed/slow save, or toggling while this request is in flight, would
+        // snap the page back to the old server theme. If they differ, push ours to the server.
+        const localTheme = readStoredTheme();
+        const theme = localTheme || (data.theme === "dark" ? "dark" : "light");
+        const merged = { ...DEFAULT_SETTINGS, ...data, theme };
+        setSettings(merged);
+        if (data.theme !== theme) updateSettings(merged).catch(() => {});
+      })
       .catch(() => setLoadFailed(true)) // backend down: keep defaults + locally stored theme
       .finally(() => setLoaded(true));
-  }, []);
+  }, [userId]);
 
   /** Save a partial update. Throws if the server rejects it, so callers can show the error. */
   const save = useCallback(async (partial) => {
@@ -71,6 +94,7 @@ export function SettingsProvider({ children }) {
   const setTheme = useCallback((theme) => {
     const next = { ...latest.current, theme };
     setSettings(next);
+    if (!userIdRef.current) return; // logged out (login page): remember it locally only
     updateSettings(next).catch(() => {
       /* offline: the theme still applies and is remembered in localStorage */
     });

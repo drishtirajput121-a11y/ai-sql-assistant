@@ -3,17 +3,71 @@
  * Makes it trivial to swap the base URL, add auth headers later, etc.
  */
 
-const API_BASE = "http://localhost:8000";
+export const API_BASE = "http://localhost:8000";
+
+/* ---------- auth token (JWT) ---------- */
+
+const TOKEN_KEY = "ai-sql-assistant:token";
+
+export function getToken() {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setToken(token) {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* storage blocked — user stays logged in until the tab closes */
+  }
+}
+
+/** Headers for every request: JSON + the logged-in user's token. */
+function _headers(extra = {}) {
+  const token = getToken();
+  return { ...extra, ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+}
+
+/** fetch() with the Authorization header added — for components that call the API directly. */
+export function authFetch(url, options = {}) {
+  return fetch(url, { ...options, headers: _headers(options.headers) }).then((res) => {
+    _checkExpired(res.status);
+    return res;
+  });
+}
+
+// A 401 while we HAVE a token means it expired or was revoked: tell AuthContext to log out.
+function _checkExpired(status) {
+  if (status === 401 && getToken()) {
+    window.dispatchEvent(new Event("auth:unauthorized"));
+  }
+}
 
 /* ---------- generic helpers ---------- */
+
+function _errorMessage(body, status) {
+  const detail = body?.detail;
+  if (typeof detail === "string") return detail;
+  if (detail?.message) return detail.message;
+  // FastAPI validation errors: [{ msg: "Value error, Enter a valid email address." }, ...]
+  if (Array.isArray(detail) && detail[0]?.msg) {
+    return String(detail[0].msg).replace(/^Value error, /, "");
+  }
+  return `Server error ${status}`;
+}
 
 async function _json(res) {
   // Error responses aren't always JSON (e.g. a proxy 502 page), so don't let
   // res.json() throw a confusing SyntaxError.
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
+    _checkExpired(res.status);
     // 429 comes back with { detail: { message, limit, used, reset_at } }
-    const err = new Error(body?.detail?.message || body?.detail || `Server error ${res.status}`);
+    const err = new Error(_errorMessage(body, res.status));
     err.status = res.status;
     err.body = body?.detail || body;
     throw err;
@@ -22,27 +76,42 @@ async function _json(res) {
 }
 
 function _get(path) {
-  return fetch(`${API_BASE}${path}`).then(_json);
+  return fetch(`${API_BASE}${path}`, { headers: _headers() }).then(_json);
 }
 
 function _post(path, payload) {
   return fetch(`${API_BASE}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: _headers({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   }).then(_json);
 }
 
 function _delete(path) {
-  return fetch(`${API_BASE}${path}`, { method: "DELETE" }).then(_json);
+  return fetch(`${API_BASE}${path}`, { method: "DELETE", headers: _headers() }).then(_json);
 }
 
 function _put(path, payload) {
   return fetch(`${API_BASE}${path}`, {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: _headers({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   }).then(_json);
+}
+
+
+/* ---------- Auth ---------- */
+
+export function signup(name, email, password) {
+  return _post("/api/auth/signup", { name, email, password });
+}
+
+export function login(email, password) {
+  return _post("/api/auth/login", { email, password });
+}
+
+export function fetchMe() {
+  return _get("/api/auth/me");
 }
 
 
@@ -134,12 +203,12 @@ export function fetchSamples() {
 
 /* ---------- Settings ---------- */
 
-export function fetchSettings(userId = "default") {
-  return _get(`/api/settings?user_id=${encodeURIComponent(userId)}`);
+export function fetchSettings() {
+  return _get("/api/settings");
 }
 
-export function updateSettings(payload, userId = "default") {
-  return _put(`/api/settings?user_id=${encodeURIComponent(userId)}`, payload);
+export function updateSettings(payload) {
+  return _put("/api/settings", payload);
 }
 
 

@@ -3,7 +3,7 @@ import { Lightbulb, Copy, Loader2, Eye } from "lucide-react";
 import { useSettings } from "../../context/SettingsContext";
 import PanelCard from "./PanelCard";
 
-const API_BASE = "http://localhost:8000";
+import { API_BASE, authFetch } from "../../services/api";
 
 // explanation + sql = fields from the latest /api/query response
 export default function QueryExplanationCard({ explanation, sql }) {
@@ -22,7 +22,7 @@ export default function QueryExplanationCard({ explanation, sql }) {
     setLoadingAction(action);
     setExtra(null);
     try {
-      const res = await fetch(`${API_BASE}/api/${action}`, {
+      const res = await authFetch(`${API_BASE}/api/${action}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sql }),
