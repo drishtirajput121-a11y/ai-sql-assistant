@@ -8,10 +8,12 @@ class QueryRequest(BaseModel):
 
 
 class ChartConfig(BaseModel):
-    chart_type: str  # "bar" | "line" | "scatter" | "table"
+    chart_type: str  # "bar" | "line" | "table"  (the user's default from Settings, if the data allows it)
     x_key: Optional[str] = None
     y_key: Optional[str] = None
     reason: Optional[str] = None  # short human-readable "why this chart"
+    # x_key / y_key are set whenever the result CAN be charted — even when chart_type is
+    # "table" — so the UI can offer a Bar / Line / Table switcher on every chartable result.
 
 
 class ValidationResult(BaseModel):
@@ -50,6 +52,7 @@ class QueryResponse(BaseModel):
     history_id: str
     confirmation: Optional[WriteConfirmation] = None  # set => NOT executed yet, ask the user
     rows_affected: Optional[int] = None               # set => a confirmed write just ran
+    breakdown: Optional[list[dict[str, Any]]] = None  # [{table, rows}] when dependents were deleted too
 
 
 class QueryErrorResponse(BaseModel):

@@ -2,10 +2,181 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ───────────────────────── Theme ─────────────────────────
+   Light values are Tailwind's defaults. The dark values below are applied when
+   <html class="dark"> (toggled by SettingsContext). Tailwind colors in
+   tailwind.config.js read these variables, so no component needs `dark:` classes.
+   Add a new themed color? Put it in tailwind.config.js AND in all three blocks here. */
+:root {
+  /* light */
+  --surface: 255 255 255;
+  --slate-50: 248 250 252;
+  --slate-100: 241 245 249;
+  --slate-200: 226 232 240;
+  --slate-300: 203 213 225;
+  --slate-400: 148 163 184;
+  --slate-500: 100 116 139;
+  --slate-600: 71 85 105;
+  --slate-700: 51 65 85;
+  --slate-800: 30 41 59;
+  --slate-900: 15 23 42;
+  --slate-950: 2 6 23;
+  --brand-50: 238 242 255;
+  --red-50: 254 242 242;
+  --red-100: 254 226 226;
+  --red-200: 254 202 202;
+  --red-300: 252 165 165;
+  --emerald-50: 236 253 245;
+  --emerald-100: 209 250 229;
+  --emerald-200: 167 243 208;
+  --emerald-300: 110 231 183;
+  --amber-50: 255 251 235;
+  --amber-100: 254 243 199;
+  --amber-200: 253 230 138;
+  --amber-300: 252 211 77;
+  --indigo-50: 238 242 255;
+  --indigo-100: 224 231 255;
+  --indigo-200: 199 210 254;
+  --indigo-300: 165 180 252;
+  --blue-50: 239 246 255;
+  --blue-100: 219 234 254;
+  --blue-200: 191 219 254;
+  --blue-300: 147 197 253;
+  --purple-50: 250 245 255;
+  --purple-100: 243 232 255;
+  --purple-200: 233 213 255;
+  --purple-300: 216 180 254;
+  --pink-50: 253 242 248;
+  --pink-100: 252 231 243;
+  --pink-200: 251 207 232;
+  --pink-300: 249 168 212;
+}
+
+.dark {
+  /* dark */
+  --surface: 17 26 45;
+  --slate-50: 11 18 32;
+  --slate-100: 30 41 59;
+  --slate-200: 42 56 80;
+  --slate-300: 59 74 99;
+  --slate-400: 115 129 151;
+  --slate-500: 135 149 171;
+  --slate-600: 169 182 201;
+  --slate-700: 203 213 225;
+  --slate-800: 226 232 240;
+  --slate-900: 241 245 249;
+  --slate-950: 248 250 252;
+  --brand-50: 30 36 90;
+  --red-50: 69 10 10;
+  --red-100: 110 24 24;
+  --red-200: 153 27 27;
+  --red-300: 185 28 28;
+  --emerald-50: 2 44 34;
+  --emerald-100: 6 78 59;
+  --emerald-200: 6 95 70;
+  --emerald-300: 4 120 87;
+  --amber-50: 69 26 3;
+  --amber-100: 120 53 15;
+  --amber-200: 146 64 14;
+  --amber-300: 180 83 9;
+  --indigo-50: 30 27 75;
+  --indigo-100: 49 46 129;
+  --indigo-200: 55 48 163;
+  --indigo-300: 67 56 202;
+  --blue-50: 23 37 84;
+  --blue-100: 30 58 138;
+  --blue-200: 30 64 175;
+  --blue-300: 29 78 216;
+  --purple-50: 59 7 100;
+  --purple-100: 88 28 135;
+  --purple-200: 107 33 168;
+  --purple-300: 126 34 206;
+  --pink-50: 80 7 36;
+  --pink-100: 131 24 67;
+  --pink-200: 157 23 77;
+  --pink-300: 190 24 93;
+}
+
+/* Parts of the UI that are dark by design in BOTH themes (the sidebar, SQL code
+   blocks) opt out of the dark palette by adding class="keep-light": inside them
+   the variables go back to their light values, so slate-300 text stays light-on-navy. */
+.keep-light {
+  /* light values, even inside .dark */
+  --surface: 255 255 255;
+  --slate-50: 248 250 252;
+  --slate-100: 241 245 249;
+  --slate-200: 226 232 240;
+  --slate-300: 203 213 225;
+  --slate-400: 148 163 184;
+  --slate-500: 100 116 139;
+  --slate-600: 71 85 105;
+  --slate-700: 51 65 85;
+  --slate-800: 30 41 59;
+  --slate-900: 15 23 42;
+  --slate-950: 2 6 23;
+  --brand-50: 238 242 255;
+  --red-50: 254 242 242;
+  --red-100: 254 226 226;
+  --red-200: 254 202 202;
+  --red-300: 252 165 165;
+  --emerald-50: 236 253 245;
+  --emerald-100: 209 250 229;
+  --emerald-200: 167 243 208;
+  --emerald-300: 110 231 183;
+  --amber-50: 255 251 235;
+  --amber-100: 254 243 199;
+  --amber-200: 253 230 138;
+  --amber-300: 252 211 77;
+  --indigo-50: 238 242 255;
+  --indigo-100: 224 231 255;
+  --indigo-200: 199 210 254;
+  --indigo-300: 165 180 252;
+  --blue-50: 239 246 255;
+  --blue-100: 219 234 254;
+  --blue-200: 191 219 254;
+  --blue-300: 147 197 253;
+  --purple-50: 250 245 255;
+  --purple-100: 243 232 255;
+  --purple-200: 233 213 255;
+  --purple-300: 216 180 254;
+  --pink-50: 253 242 248;
+  --pink-100: 252 231 243;
+  --pink-200: 251 207 232;
+  --pink-300: 249 168 212;
+}
+
+html { color-scheme: light; }
+html.dark { color-scheme: dark; }  /* native scrollbars, inputs, date pickers */
+
 body {
   font-family: "Inter", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
+  background-color: rgb(var(--slate-50));
+  color: rgb(var(--slate-800));
 }
+
+/* The strong shades (text-red-700, text-emerald-800...) are used as TEXT colors on pale
+   tints. In dark mode the tints turn deep, so those texts flip to their light shades.
+   (Strong shades used as button/hover BACKGROUNDS are untouched.) */
+.dark .text-red-600      { color: #f87171; }
+.dark .text-red-700      { color: #fca5a5; }
+.dark .text-red-800      { color: #fecaca; }
+.dark .text-red-900      { color: #fee2e2; }
+.dark .hover\:text-red-600:hover { color: #f87171; }
+.dark .text-emerald-600  { color: #34d399; }
+.dark .text-emerald-700  { color: #6ee7b7; }
+.dark .text-emerald-800  { color: #a7f3d0; }
+.dark .text-amber-600    { color: #fbbf24; }
+.dark .text-amber-700    { color: #fcd34d; }
+.dark .text-amber-800    { color: #fde68a; }
+.dark .text-amber-900    { color: #fef3c7; }
+.dark .text-blue-700     { color: #93c5fd; }
+.dark .text-indigo-600   { color: #818cf8; }
+.dark .text-indigo-700   { color: #a5b4fc; }
+.dark .text-purple-600   { color: #c084fc; }
+.dark .text-brand-600,
+.dark .group:hover .group-hover\:text-brand-600 { color: #8da2fb; }
+.dark .text-brand-700    { color: #a5b4fc; }
 
 /* Slim scrollbars for panels/lists */
 .scrollbar-thin::-webkit-scrollbar {

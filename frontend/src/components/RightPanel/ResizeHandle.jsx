@@ -19,7 +19,7 @@ export default function ResizeHandle({ onPointerDown }) {
             <div className="h-full w-px bg-slate-200 transition-colors group-hover:bg-brand-400 group-active:bg-brand-500" />
 
             {/* grip pill that sits on top of the line, like common split-pane UIs */}
-            <div className="absolute flex h-10 w-4 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-400 shadow-sm transition-colors group-hover:border-brand-300 group-hover:text-brand-600 group-active:border-brand-400 group-active:text-brand-700">
+            <div className="absolute flex h-10 w-4 items-center justify-center rounded-full border border-slate-200 bg-surface text-slate-400 shadow-sm transition-colors group-hover:border-brand-300 group-hover:text-brand-600 group-active:border-brand-400 group-active:text-brand-700">
                 <GripVertical size={12} />
             </div>
         </div>

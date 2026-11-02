@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AI SQL Assistant</title>
+    <script>
+      // Apply the saved theme before the first paint (avoids a light flash in dark mode).
+      try {
+        if (localStorage.getItem("ai-sql-assistant:theme") === "dark") {
+          document.documentElement.classList.add("dark");
+        }
+      } catch (e) {}
+    </script>
     <link
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"

@@ -10,7 +10,7 @@ export default function Sidebar() {
   const navigate = useNavigate();
 
   return (
-    <aside className="flex h-screen w-72 flex-shrink-0 flex-col bg-navy-950 px-4 py-6">
+    <aside className="keep-light flex h-screen w-72 flex-shrink-0 flex-col bg-navy-950 px-4 py-6">
       {/* Logo */}
       <div className="flex items-center gap-3 px-2">
         <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-600">

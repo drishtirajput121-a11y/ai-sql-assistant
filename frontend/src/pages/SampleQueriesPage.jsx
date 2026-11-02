@@ -85,7 +85,7 @@ export default function SampleQueriesPage({ onSelectSample }) {
                     <button
                       key={sample.id}
                       onClick={() => handleClick(sample)}
-                      className="group flex items-start gap-4 rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-lg"
+                      className="group flex items-start gap-4 rounded-2xl border border-slate-200 bg-surface p-5 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-lg"
                     >
                       <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 transition-colors group-hover:bg-brand-100">
                         <Icon size={18} />

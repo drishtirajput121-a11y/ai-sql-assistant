@@ -28,6 +28,7 @@ class PendingWrite:
     tables: list[str]
     history_id: str
     created_at: float
+    kind: str = "single"  # "single" = the statement as asked; "cascade" = also delete dependent rows
 
 
 _lock = threading.Lock()
@@ -40,7 +41,9 @@ def _purge_expired(now: float) -> None:
         del _pending[token]
 
 
-def create(session_id: str, sql: str, statement_type: str, tables: list[str], history_id: str) -> PendingWrite:
+def create(
+    session_id: str, sql: str, statement_type: str, tables: list[str], history_id: str, kind: str = "single"
+) -> PendingWrite:
     now = time.time()
     entry = PendingWrite(
         token=secrets.token_urlsafe(24),
@@ -50,6 +53,7 @@ def create(session_id: str, sql: str, statement_type: str, tables: list[str], hi
         tables=tables,
         history_id=history_id,
         created_at=now,
+        kind=kind,
     )
     with _lock:
         _purge_expired(now)

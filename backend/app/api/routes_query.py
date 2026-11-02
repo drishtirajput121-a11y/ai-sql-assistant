@@ -22,6 +22,7 @@ from app.schemas.query import (
 )
 from app.sql import generator, validator, executor, schema_introspector, write_validator, pending_writes
 from app.config import settings
+from app.api.routes_settings import get_user_prefs
 from app.viz import chart_selector
 from app.core import llm_client
 from app.context import conversation_memory
@@ -103,11 +104,16 @@ def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
             history_id=history_row.id,
         )
 
-    # 3. Execute (read-only, limited, timed out)
-    columns, rows, elapsed_ms = executor.execute_query(generation.sql)
+    # The user's saved Settings: row cap, default chart type, database name.
+    prefs = get_user_prefs(db)
 
-    # 4. Pick a chart
-    chart_choice = chart_selector.select_chart(columns, rows, generation.sql)
+    # 3. Execute (read-only, limited to the user's max rows, timed out)
+    columns, rows, elapsed_ms = executor.execute_query(generation.sql, max_rows=prefs.max_rows)
+
+    # 4. Pick a chart (bar / line / table — the user's default, when the data allows it)
+    chart_choice = chart_selector.select_chart(
+        columns, rows, generation.sql, preferred=prefs.default_chart_type
+    )
 
     # 5. Explain in plain English
     explanation = llm_client.explain_query(generation.sql)
@@ -145,7 +151,7 @@ def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
         ),
         explanation=explanation,
         details=QueryDetails(
-            database="PostgreSQL",
+            database=prefs.database_display_name,
             execution_time_ms=round(elapsed_ms, 2),
             rows_returned=len(rows),
         ),

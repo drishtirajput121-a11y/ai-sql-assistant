@@ -13,6 +13,10 @@ import { runQuery, confirmWrite } from "../services/api";
 const YES_RE = /^\s*(yes|y|yeah|yep|sure|ok|okay|confirm|go ahead|do it|run it|execute|execute it|proceed)\s*[.!]*\s*$/i;
 const NO_RE = /^\s*(no|n|nope|cancel|stop|abort|don'?t|never ?mind)\s*[.!]*\s*$/i;
 
+// Which one-time token is the user currently answering? Normally the warning's own; after
+// a foreign-key refusal it's the NEW token for "delete the dependent rows too?".
+const tokenFor = (m) => (m.confirmState === "cascade" && m.cascade ? m.cascade.token : m.response.confirmation.token);
+
 function makeId() {
   return crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random());
 }
@@ -48,7 +52,7 @@ export default function NewQueryPage({
       latest?.response?.confirmation &&
       !["working", "cancelled", "error"].includes(latest.confirmState);
     if (waiting && (YES_RE.test(message) || NO_RE.test(message))) {
-      handleConfirmAnswer(latest.id, latest.response.confirmation.token, YES_RE.test(message));
+      handleConfirmAnswer(latest.id, tokenFor(latest), YES_RE.test(message));
       return;
     }
 
@@ -91,18 +95,25 @@ export default function NewQueryPage({
   // The user's No / Yes on a data-changing statement. Only the one-time token
   // goes to the server; the SQL that runs is the one it stored.
   const handleConfirmAnswer = async (id, token, yes) => {
+    // keep `cascade` while working so the 2nd-question panel doesn't flash away
     patchMessage(id, { confirmState: "working", confirmError: null });
     try {
       const result = await confirmWrite(token, sessionId, yes);
       if (yes) {
         // Swap the warning for the normal result card ("Change applied. N rows affected.")
-        patchMessage(id, { response: result, confirmState: null });
+        patchMessage(id, { response: result, confirmState: null, cascade: null });
       } else {
-        patchMessage(id, { confirmState: "cancelled" });
+        patchMessage(id, { confirmState: "cancelled", cascade: null });
       }
       onQueryDone?.();
     } catch (err) {
-      patchMessage(id, { confirmState: "error", confirmError: err.message });
+      if (err.body?.code === "dependent_rows") {
+        // Postgres refused the DELETE because other rows depend on it. Nothing changed —
+        // ask the second question ("delete those too?") with the server's new token.
+        patchMessage(id, { confirmState: "cascade", cascade: err.body, confirmError: null });
+      } else {
+        patchMessage(id, { confirmState: "error", confirmError: err.message, cascade: null });
+      }
     }
   };
 
@@ -121,7 +132,8 @@ export default function NewQueryPage({
                 data={m.response}
                 state={m.confirmState || "idle"}
                 error={m.confirmError}
-                onAnswer={(yes) => handleConfirmAnswer(m.id, m.response.confirmation.token, yes)}
+                cascade={m.cascade}
+                onAnswer={(yes) => handleConfirmAnswer(m.id, tokenFor(m), yes)}
               />
             ) : (
               m.response && <AssistantMessage data={m.response} />

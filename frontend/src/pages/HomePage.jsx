@@ -54,7 +54,7 @@ export default function HomePage() {
         {features.map((f) => (
           <div
             key={f.title}
-            className="group rounded-2xl border border-slate-200 bg-white p-6 shadow-card transition-all hover:-translate-y-1 hover:shadow-lg"
+            className="group rounded-2xl border border-slate-200 bg-surface p-6 shadow-card transition-all hover:-translate-y-1 hover:shadow-lg"
           >
             <div
               className={`mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br ${f.gradient} text-white shadow-md`}

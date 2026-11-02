@@ -14,7 +14,7 @@ export default function LimitReachedModal({ resetAt, onClose }) {
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="relative mx-4 w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="relative mx-4 w-full max-w-md overflow-hidden rounded-2xl bg-surface shadow-2xl">
         {/* Close button */}
         <button
           onClick={onClose}
@@ -25,7 +25,7 @@ export default function LimitReachedModal({ resetAt, onClose }) {
 
         {/* Header gradient */}
         <div className="bg-gradient-to-br from-brand-600 via-indigo-500 to-purple-600 px-6 pb-8 pt-10 text-center text-white">
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm">
+          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-surface/20 backdrop-blur-sm">
             <Sparkles size={32} />
           </div>
           <h2 className="text-xl font-bold">Daily Limit Reached</h2>

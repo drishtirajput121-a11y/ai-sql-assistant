@@ -7,6 +7,11 @@ POST /api/query/confirm — the user's answer to "this will change your data, co
 
 The request carries only a one-time token, so a client can't approve one
 statement and run another. See sql/pending_writes.py.
+
+Second question: if a confirmed DELETE is refused because other rows still
+reference it (foreign key), the response is 409 {code: "dependent_rows", token, dependents}.
+That token is a NEW pending entry (kind="cascade"); confirming it deletes the
+dependent rows first and then the original row, all in one transaction.
 """
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,9 +24,11 @@ from app.db.session import get_app_db
 from app.schemas.query import (
     ChartConfig, ConfirmRequest, QueryDetails, QueryResponse, ValidationResult,
 )
-from app.sql import executor, pending_writes, schema_introspector, write_validator
+from app.sql import cascade, executor, pending_writes, schema_introspector, write_validator
 
 router = APIRouter(prefix="/api/query", tags=["write"])
+
+FK_VIOLATION = "23503"  # Postgres SQLSTATE: foreign_key_violation
 
 
 def _history_row(db: Session, history_id: str) -> QueryHistory | None:
@@ -29,9 +36,63 @@ def _history_row(db: Session, history_id: str) -> QueryHistory | None:
 
 
 def _db_error_message(exc: DBAPIError) -> str:
-    # First line of Postgres' own message, e.g. 'update or delete on table "orders"
-    # violates foreign key constraint ...' — useful and doesn't leak a stack trace.
+    # First line of Postgres' own message — useful, and no stack trace leaked.
     return str(getattr(exc, "orig", exc)).strip().splitlines()[0]
+
+
+def _is_fk_violation(exc: DBAPIError) -> bool:
+    return getattr(getattr(exc, "orig", None), "pgcode", None) == FK_VIOLATION
+
+
+def _cascade_steps(sql: str, allowed_tables: set[str]):
+    """Derive + validate the dependent-row deletes for a DELETE. None if not possible/safe."""
+    try:
+        statement = write_validator._parse(sql)[0]
+        steps = cascade.plan_for_delete(statement)
+    except Exception:
+        return None, None
+    if not steps:
+        return None, None
+    # Every generated statement goes through the same checks as user-facing ones.
+    for step in steps:
+        if not write_validator.validate_write_sql(step.delete_sql, allowed_tables).passed:
+            return None, None
+    return statement, steps
+
+
+def _offer_cascade(pending, allowed_tables: set[str]) -> dict | None:
+    """Build the 'other data depends on this — delete that too?' question."""
+    if pending.statement_type != "DELETE":
+        return None
+    _, steps = _cascade_steps(pending.sql, allowed_tables)
+    if not steps:
+        return None
+
+    dependents = []
+    for step in steps:
+        rows = None
+        try:  # preview through the READ-ONLY connection
+            _, result, _ = executor.execute_query(step.count_sql)
+            rows = int(next(iter(result[0].values())))
+        except Exception:
+            pass
+        dependents.append({"table": step.table, "rows": rows})
+
+    offer = pending_writes.create(
+        session_id=pending.session_id,
+        sql=pending.sql,
+        statement_type="DELETE",
+        tables=pending.tables,
+        history_id=pending.history_id,
+        kind="cascade",
+    )
+    return {
+        "code": "dependent_rows",
+        "message": "Other data depends on this. Nothing was changed.",
+        "token": offer.token,
+        "dependents": dependents,
+        "expires_in_seconds": settings.write_confirmation_ttl_seconds,
+    }
 
 
 @router.post("/confirm")
@@ -72,18 +133,42 @@ def confirm_write(payload: ConfirmRequest, db: Session = Depends(get_app_db)):
             db.commit()
         raise HTTPException(status_code=400, detail=f"{check.message} Nothing was changed.")
 
+    # What exactly will run?
+    breakdown = None
+    if pending.kind == "cascade":
+        statement, steps = _cascade_steps(pending.sql, allowed_tables)
+        if not steps:
+            raise HTTPException(
+                status_code=409,
+                detail="Couldn't safely work out which dependent rows to delete. Nothing was changed.",
+            )
+        statements = [s.delete_sql for s in steps] + [pending.sql]
+        labels = [s.table for s in steps] + [statement.this.name]
+    else:
+        statements, labels = [pending.sql], []
+
     try:
-        affected, elapsed_ms = executor.execute_write(pending.sql)
+        if pending.kind == "cascade":
+            counts, elapsed_ms = executor.execute_write_many(statements)
+            affected = sum(counts)
+            breakdown = [{"table": t, "rows": n} for t, n in zip(labels, counts)]
+        else:
+            affected, elapsed_ms = executor.execute_write(pending.sql)
     except executor.WriteDisabledError as exc:
         raise HTTPException(status_code=409, detail=f"{exc} Nothing was changed.")
     except IntegrityError as exc:
+        # The "second question": a DELETE blocked by rows that depend on it.
+        if pending.kind == "single" and _is_fk_violation(exc):
+            offer = _offer_cascade(pending, allowed_tables)
+            if offer is not None:
+                raise HTTPException(status_code=409, detail=offer)
         msg = _db_error_message(exc)
         if row is not None:
             row.block_reason = f"Failed: {msg}"
             db.commit()
         raise HTTPException(
             status_code=409,
-            detail=f"The database refused the change because other data depends on it "
+            detail="The database refused the change because other data depends on it "
             f"(foreign key / constraint). Nothing was changed. Details: {msg}",
         )
     except DBAPIError as exc:
@@ -91,24 +176,31 @@ def confirm_write(payload: ConfirmRequest, db: Session = Depends(get_app_db)):
         if row is not None:
             row.block_reason = f"Failed: {msg}"
             db.commit()
-        raise HTTPException(status_code=400, detail=f"The database rejected the statement. Nothing was changed. Details: {msg}")
+        raise HTTPException(
+            status_code=400,
+            detail=f"The database rejected the statement. Nothing was changed. Details: {msg}",
+        )
 
     # ---- success: update the history row that was logged as "not run" ----
+    summary = f"{pending.statement_type} on {', '.join(pending.tables)} — {affected} row(s) affected."
+    if breakdown:
+        summary += " Deleted together with dependent rows (" + ", ".join(
+            f"{b['table']}: {b['rows']}" for b in breakdown
+        ) + ")."
     if row is not None:
         row.is_blocked = False
         row.block_reason = None
         row.chart_type = "table"
         row.rows_returned = affected
         row.execution_time_ms = elapsed_ms
-        row.explanation = (
-            f"{pending.statement_type} on {', '.join(pending.tables)} — "
-            f"{affected} row(s) affected. Confirmed by the user before running."
-        )
+        row.explanation = summary + " Confirmed by the user before running."
         db.commit()
 
     return QueryResponse(
-        intro=f"Done — {pending.statement_type} affected {affected} row{'s' if affected != 1 else ''}.",
-        sql=pending.sql,
+        intro=f"Done — {affected} row{'s' if affected != 1 else ''} deleted in total."
+        if breakdown
+        else f"Done — {pending.statement_type} affected {affected} row{'s' if affected != 1 else ''}.",
+        sql=";\n".join(statements) if breakdown else pending.sql,
         validation=ValidationResult(passed=True, message="You confirmed this change and it was executed."),
         columns=[],
         rows=[],
@@ -118,9 +210,10 @@ def confirm_write(payload: ConfirmRequest, db: Session = Depends(get_app_db)):
             database="PostgreSQL",
             execution_time_ms=round(elapsed_ms, 2),
             rows_returned=0,
-            query_type="Write (confirmed)",
+            query_type="Write (confirmed, with dependent rows)" if breakdown else "Write (confirmed)",
         ),
         tables_used=pending.tables,
         history_id=pending.history_id,
         rows_affected=affected,
+        breakdown=breakdown,
     )

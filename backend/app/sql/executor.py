@@ -17,16 +17,31 @@ from app.db.session import target_engine, write_engine
 from app.config import settings
 
 
-def _ensure_limit(sql: str) -> str:
+def _ensure_limit(sql: str, max_rows: int | None = None) -> str:
+    """Make sure a SELECT can't return more than `max_rows` rows.
+
+    max_rows is the user's "Maximum Rows Returned" from Settings (falls back to
+    the .env value). If the model wrote its own LIMIT, it may lower the cap but
+    never exceed it.
+    """
+    cap = max_rows or settings.max_rows_returned
     parsed = sqlglot.parse_one(sql, read="postgres")
-    if isinstance(parsed, exp.Select) and not parsed.args.get("limit"):
-        parsed = parsed.limit(settings.max_rows_returned)
+    if isinstance(parsed, exp.Select):
+        limit = parsed.args.get("limit")
+        if not limit:
+            parsed = parsed.limit(cap)
+        else:
+            try:
+                if int(limit.expression.name) > cap:
+                    parsed = parsed.limit(cap)
+            except (ValueError, AttributeError):
+                pass  # e.g. LIMIT ALL / a parameter — leave it alone
     return parsed.sql(dialect="postgres")
 
 
-def execute_query(sql: str) -> tuple[list[str], list[dict], float]:
+def execute_query(sql: str, max_rows: int | None = None) -> tuple[list[str], list[dict], float]:
     """Returns (column_names, rows_as_dicts, execution_time_ms)."""
-    safe_sql = _ensure_limit(sql)
+    safe_sql = _ensure_limit(sql, max_rows)
 
     start = time.perf_counter()
     with target_engine.connect() as conn:
@@ -62,3 +77,19 @@ def execute_write(sql: str) -> tuple[int, float]:
             result = conn.execute(text(sql))
             affected = max(result.rowcount, 0)
     return affected, (time.perf_counter() - start) * 1000
+
+
+def execute_write_many(statements: list[str]) -> tuple[list[int], float]:
+    """Runs several already-validated, user-confirmed statements in order inside
+    ONE transaction (used for "delete it and everything that depends on it").
+    All succeed together or none do. Returns ([rows_affected per statement], ms)."""
+    if write_engine is None:
+        raise WriteDisabledError("Write access is not configured on this server.")
+
+    start = time.perf_counter()
+    counts: list[int] = []
+    with write_engine.connect() as conn:
+        with conn.begin():
+            for sql in statements:
+                counts.append(max(conn.execute(text(sql)).rowcount, 0))
+    return counts, (time.perf_counter() - start) * 1000

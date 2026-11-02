@@ -1,8 +1,17 @@
-import { Sparkles, CheckCircle2 } from "lucide-react";
+import { useState } from "react";
+import { Sparkles, CheckCircle2, BarChart3, LineChart, Table2, Code2 } from "lucide-react";
 import SQLBlock from "./SQLBlock";
 import ValidationBadge from "./ValidationBadge";
 import ResultsTable from "./ResultsTable";
 import ResultsChart from "./ResultsChart";
+import { useSettings } from "../../context/SettingsContext";
+
+// The only three views: the table is always shown; Bar / Line add a chart under it.
+const VIEWS = [
+  { value: "bar", label: "Bar", icon: BarChart3 },
+  { value: "line", label: "Line", icon: LineChart },
+  { value: "table", label: "Table only", icon: Table2 },
+];
 
 function chartTitle(chart) {
   if (chart.x_key && chart.y_key) return `${chart.y_key} by ${chart.x_key}`;
@@ -11,11 +20,19 @@ function chartTitle(chart) {
 
 // data = the raw JSON response from POST /api/query on the backend
 export default function AssistantMessage({ data }) {
-  const { intro, sql, validation, columns, rows, chart, explanation, rows_affected } = data;
+  const { intro, sql, validation, columns, rows, chart, explanation, rows_affected, breakdown } = data;
+  const { settings } = useSettings();
   const wasWrite = rows_affected != null; // a confirmed INSERT/UPDATE/DELETE just ran
   const hasSql = Boolean(sql && sql.trim().length > 0);
   const showResults = validation.passed && rows && rows.length > 0;
-  const showChart = showResults && chart && chart.chart_type !== "table";
+
+  // Starts as the user's default chart type (Settings); the switcher below changes it for this result only.
+  const [view, setView] = useState(chart?.chart_type || "table");
+  // Show / hide the SQL: starts from Settings -> "Show generated SQL by default". Changes that were made
+  // to data are always shown so the user can see exactly what ran.
+  const [sqlOpen, setSqlOpen] = useState(settings.show_sql_by_default);
+  const chartable = Boolean(chart?.x_key && chart?.y_key);
+  const showChart = showResults && chartable && view !== "table";
 
   return (
     <div className="flex items-start gap-3">
@@ -26,7 +43,17 @@ export default function AssistantMessage({ data }) {
       <div className="flex-1 space-y-4">
         <p className="text-sm leading-relaxed text-slate-700">{intro}</p>
 
-        {hasSql && <SQLBlock sql={sql} readOnly={!wasWrite} />}
+        {hasSql &&
+          (sqlOpen || wasWrite ? (
+            <SQLBlock sql={sql} readOnly={!wasWrite} />
+          ) : (
+            <button
+              onClick={() => setSqlOpen(true)}
+              className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+            >
+              <Code2 size={14} /> Show generated SQL
+            </button>
+          ))}
         {hasSql && <ValidationBadge passed={validation.passed} message={validation.message} />}
 
         {wasWrite && (
@@ -35,6 +62,11 @@ export default function AssistantMessage({ data }) {
             <p>
               <span className="font-medium">Change applied.</span>{" "}
               {rows_affected} row{rows_affected === 1 ? "" : "s"} affected.
+              {breakdown?.length > 0 && (
+                <span className="mt-1 block text-xs text-emerald-700">
+                  {breakdown.map((b) => `${b.table}: ${b.rows}`).join("  ·  ")}
+                </span>
+              )}
             </p>
           </div>
         )}
@@ -42,11 +74,33 @@ export default function AssistantMessage({ data }) {
         {showResults && (
           <>
             <ResultsTable columns={columns} rows={rows} />
+
+            {chartable && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-slate-400">View</span>
+                <div className="flex gap-1 rounded-xl bg-slate-100 p-1">
+                  {VIEWS.map(({ value, label, icon: Icon }) => (
+                    <button
+                      key={value}
+                      onClick={() => setView(value)}
+                      className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                        view === value
+                          ? "bg-surface text-brand-600 shadow-sm"
+                          : "text-slate-500 hover:text-slate-700"
+                      }`}
+                    >
+                      <Icon size={13} /> {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {showChart && (
               <ResultsChart
                 title={chartTitle(chart)}
                 data={rows}
-                chartType={chart.chart_type}
+                chartType={view}
                 xKey={chart.x_key}
                 yKey={chart.y_key}
               />

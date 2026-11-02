@@ -47,7 +47,7 @@ class UserSettings(Base):
     __tablename__ = "user_settings"
 
     user_id = Column(String, primary_key=True, default="default")
-    theme = Column(String, default="dark")
+    theme = Column(String, default="light")
     max_rows = Column(Integer, default=1000)
     default_chart_type = Column(String, default="bar")
     show_sql_by_default = Column(Boolean, default=True)

@@ -22,14 +22,14 @@ export default function SQLBlock({ sql, readOnly = true }) {
         </div>
         <button
           onClick={handleCopy}
-          className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
+          className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-surface px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
         >
           {copied ? <Check size={14} /> : <Copy size={14} />}
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
 
-      <pre className="overflow-x-auto bg-slate-900 px-4 py-4 text-sm leading-relaxed text-slate-100">
+      <pre className="keep-light overflow-x-auto bg-slate-900 px-4 py-4 text-sm leading-relaxed text-slate-100">
         <code className="font-mono">
           {lines.map((line, i) => (
             <div key={i} className="flex">

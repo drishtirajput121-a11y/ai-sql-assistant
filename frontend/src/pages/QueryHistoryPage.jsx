@@ -138,7 +138,7 @@ function SqlBlock({ sql }) {
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
-      <pre className="scrollbar-thin overflow-x-auto bg-slate-900 px-4 py-4 text-sm leading-relaxed text-slate-100">
+      <pre className="keep-light scrollbar-thin overflow-x-auto bg-slate-900 px-4 py-4 text-sm leading-relaxed text-slate-100">
         <code className="font-mono">{sql}</code>
       </pre>
     </div>
@@ -299,7 +299,7 @@ export default function QueryHistoryPage({ sessionId, refreshKey, onRerun }) {
       <div
         className={`${
           selected ? "hidden lg:flex" : "flex"
-        } w-full flex-col border-r border-slate-200 bg-white lg:w-96 lg:flex-shrink-0`}
+        } w-full flex-col border-r border-slate-200 bg-surface lg:w-96 lg:flex-shrink-0`}
       >
         {/* Header */}
         <div className="border-b border-slate-200 px-5 py-5">
@@ -476,7 +476,7 @@ export default function QueryHistoryPage({ sessionId, refreshKey, onRerun }) {
       <div
         className={`${
           selected ? "flex" : "hidden lg:flex"
-        } scrollbar-thin min-w-0 flex-1 flex-col overflow-y-auto bg-white`}
+        } scrollbar-thin min-w-0 flex-1 flex-col overflow-y-auto bg-surface`}
       >
         {selected ? (
           <div className="mx-auto w-full max-w-2xl space-y-6 p-5 sm:p-8">

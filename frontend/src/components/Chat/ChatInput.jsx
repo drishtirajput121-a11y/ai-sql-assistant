@@ -25,7 +25,7 @@ export default function ChatInput({ onSend, prefill, onPrefillUsed }) {
   return (
     <form
       onSubmit={handleSubmit}
-      className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-3 py-2 shadow-card"
+      className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-surface px-3 py-2 shadow-card"
     >
       <button
         type="button"

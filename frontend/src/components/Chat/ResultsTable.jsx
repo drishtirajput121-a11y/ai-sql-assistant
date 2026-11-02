@@ -8,7 +8,7 @@ export default function ResultsTable({ columns, rows }) {
           <Table2 size={16} className="text-brand-600" />
           Query Results
         </div>
-        <button className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50">
+        <button className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-surface px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50">
           <Download size={14} />
           Download CSV
         </button>

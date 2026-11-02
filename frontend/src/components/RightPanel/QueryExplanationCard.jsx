@@ -1,13 +1,21 @@
-import { useState } from "react";
-import { Lightbulb, Copy, Loader2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Lightbulb, Copy, Loader2, Eye } from "lucide-react";
+import { useSettings } from "../../context/SettingsContext";
 import PanelCard from "./PanelCard";
 
 const API_BASE = "http://localhost:8000";
 
 // explanation + sql = fields from the latest /api/query response
 export default function QueryExplanationCard({ explanation, sql }) {
+  const { settings } = useSettings();
   const [extra, setExtra] = useState(null);
   const [loadingAction, setLoadingAction] = useState(null);
+
+  // Settings -> "Show query explanation by default": expanded or collapsed for each new result.
+  const [open, setOpen] = useState(settings.show_explanation_by_default);
+  useEffect(() => {
+    setOpen(settings.show_explanation_by_default);
+  }, [explanation, settings.show_explanation_by_default]);
 
   const runAction = async (action, label) => {
     if (!sql) return;
@@ -50,7 +58,16 @@ export default function QueryExplanationCard({ explanation, sql }) {
         </button>
       }
     >
-      <p className="text-sm leading-relaxed text-slate-600">{explanation}</p>
+      {open ? (
+        <p className="text-sm leading-relaxed text-slate-600">{explanation}</p>
+      ) : (
+        <button
+          onClick={() => setOpen(true)}
+          className="flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:underline"
+        >
+          <Eye size={14} /> Show explanation
+        </button>
+      )}
 
       <div className="mt-4 flex flex-wrap gap-2">
         <button

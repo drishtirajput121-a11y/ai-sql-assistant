@@ -8,7 +8,7 @@ function TableNode({ table }) {
   const fkCount = table.columns.filter((c) => c.tag === "FK").length;
 
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white transition-all hover:shadow-md">
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-surface transition-all hover:shadow-md">
       <button
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-slate-50"
@@ -124,7 +124,7 @@ export default function DatabaseSchemaPage() {
         <button
           onClick={handleRefresh}
           disabled={refreshing}
-          className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 shadow-sm transition-all hover:bg-slate-50 disabled:opacity-50"
+          className="flex items-center gap-2 rounded-xl border border-slate-200 bg-surface px-4 py-2.5 text-sm font-medium text-slate-700 shadow-sm transition-all hover:bg-slate-50 disabled:opacity-50"
         >
           <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
           Refresh
@@ -132,7 +132,7 @@ export default function DatabaseSchemaPage() {
       </div>
 
       {/* Search */}
-      <div className="mb-6 flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
+      <div className="mb-6 flex items-center gap-2 rounded-xl border border-slate-200 bg-surface px-4 py-2.5 shadow-sm">
         <Search size={16} className="text-slate-400" />
         <input
           value={search}

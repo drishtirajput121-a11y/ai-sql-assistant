@@ -18,7 +18,7 @@ export default function WelcomeBanner() {
         </p>
       </div>
 
-      <div className="hidden h-16 w-16 flex-shrink-0 items-center justify-center rounded-xl bg-white/60 sm:flex">
+      <div className="hidden h-16 w-16 flex-shrink-0 items-center justify-center rounded-xl bg-surface/60 sm:flex">
         <Database size={28} className="text-brand-600" />
       </div>
     </div>
