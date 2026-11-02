@@ -26,6 +26,13 @@ class Settings(BaseSettings):
     # LLM
     openrouter_api_key: str
     llm_model: str = "openai/gpt-4o-mini"
+    # Fail fast instead of hanging: the OpenAI client's defaults are a 10-MINUTE timeout
+    # and 2 retries, so one slow provider call could freeze a request for ages.
+    llm_timeout_seconds: float = 30.0
+    llm_max_retries: int = 1
+    # Repeat questions (Run again, sample queries) reuse the SQL that already worked.
+    sql_cache_ttl_seconds: int = 900
+    sql_cache_max_entries: int = 256
 
     # Query safety limits
     max_rows_returned: int = 1000
@@ -42,6 +49,12 @@ class Settings(BaseSettings):
     # error and let it fix the query this many times (0 disables).
     sql_max_repair_attempts: int = 1
 
+
+    # Auth (JWT). Set JWT_SECRET_KEY in .env to a long random string:
+    #   python -c "import secrets; print(secrets.token_urlsafe(48))"
+    jwt_secret_key: str = "dev-only-insecure-secret-change-me"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 60 * 24 * 7  # 7 days
 
     # CORS
     frontend_origin: str = "http://localhost:5173"

@@ -18,7 +18,7 @@ export default function QuickActions() {
           return (
             <button
               key={action.id}
-              // Actions without a path (e.g. ER diagram, not built yet) stay inert.
+              // An action without a path stays inert (every current action has one).
               onClick={() => action.path && navigate(action.path)}
               className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
                 active

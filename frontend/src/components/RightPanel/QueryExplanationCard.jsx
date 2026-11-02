@@ -3,11 +3,44 @@ import { Lightbulb, Copy, Loader2, Eye } from "lucide-react";
 import { useSettings } from "../../context/SettingsContext";
 import PanelCard from "./PanelCard";
 
-const API_BASE = "http://localhost:8000";
+import { API_BASE, authFetch } from "../../services/api";
 
-// explanation + sql = fields from the latest /api/query response
-export default function QueryExplanationCard({ explanation, sql }) {
+// explanation + sql = fields from the latest /api/query response.
+// /api/query no longer waits for the explanation (that was a second, blocking LLM call), so it
+// usually arrives empty and this card fetches it from /api/explain while you read the results.
+export default function QueryExplanationCard({ explanation: explanationFromQuery, sql, historyId, canExplain }) {
   const { settings } = useSettings();
+  const [auto, setAuto] = useState({ key: null, text: "" });
+  const [autoLoading, setAutoLoading] = useState(false);
+
+  const wantKey = canExplain && sql && !explanationFromQuery ? `${historyId || ""}|${sql}` : null;
+
+  useEffect(() => {
+    if (!wantKey) return;
+    const controller = new AbortController();
+    setAutoLoading(true);
+    authFetch(`${API_BASE}/api/explain`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sql, history_id: historyId || null }),
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((data) => {
+        setAuto({ key: wantKey, text: data.explanation || "" });
+        setAutoLoading(false);
+      })
+      .catch((err) => {
+        if (err.name === "AbortError") return; // a newer result replaced this one
+        setAuto({ key: wantKey, text: "" });
+        setAutoLoading(false);
+      });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantKey]);
+
+  const explanation = explanationFromQuery || (auto.key === wantKey ? auto.text : "");
+  const generating = Boolean(wantKey) && !explanation && (autoLoading || auto.key !== wantKey);
   const [extra, setExtra] = useState(null);
   const [loadingAction, setLoadingAction] = useState(null);
 
@@ -22,7 +55,7 @@ export default function QueryExplanationCard({ explanation, sql }) {
     setLoadingAction(action);
     setExtra(null);
     try {
-      const res = await fetch(`${API_BASE}/api/${action}`, {
+      const res = await authFetch(`${API_BASE}/api/${action}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sql }),
@@ -35,6 +68,16 @@ export default function QueryExplanationCard({ explanation, sql }) {
       setLoadingAction(null);
     }
   };
+
+  if (generating) {
+    return (
+      <PanelCard icon={Lightbulb} title="Query Explanation">
+        <p className="flex items-center gap-2 text-sm text-slate-400">
+          <Loader2 size={14} className="animate-spin" /> Writing the explanation…
+        </p>
+      </PanelCard>
+    );
+  }
 
   if (!explanation) {
     return (

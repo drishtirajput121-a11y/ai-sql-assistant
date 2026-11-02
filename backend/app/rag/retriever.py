@@ -9,6 +9,7 @@ Table embeddings are computed once and cached; only the (cheap)
 question embedding is computed per-request.
 """
 
+import threading
 from dataclasses import dataclass
 import numpy as np
 
@@ -18,6 +19,7 @@ from app.rag.lexical import LexicalMatch, match_schema
 from app.config import settings
 
 _table_embeddings_cache: dict[str, np.ndarray] | None = None
+_table_embeddings_lock = threading.Lock()
 
 
 def _get_table_embeddings() -> dict[str, np.ndarray]:
@@ -25,17 +27,29 @@ def _get_table_embeddings() -> dict[str, np.ndarray]:
     if _table_embeddings_cache is not None:
         return _table_embeddings_cache
 
-    schema = get_schema()
-    table_names = list(schema.keys())
-    descriptions = [schema[name].as_text() for name in table_names]
+    with _table_embeddings_lock:  # warm-up thread and a first request must not both compute this
+        if _table_embeddings_cache is not None:
+            return _table_embeddings_cache
 
-    if not descriptions:
-        _table_embeddings_cache = {}
+        schema = get_schema()
+        table_names = list(schema.keys())
+        descriptions = [schema[name].as_text() for name in table_names]
+
+        if not descriptions:
+            _table_embeddings_cache = {}
+            return _table_embeddings_cache
+
+        vectors = embed_texts(descriptions)
+        _table_embeddings_cache = dict(zip(table_names, vectors))
         return _table_embeddings_cache
 
-    vectors = embed_texts(descriptions)
-    _table_embeddings_cache = dict(zip(table_names, vectors))
-    return _table_embeddings_cache
+
+def warm_up() -> None:
+    """Do the slow one-time work now (read the schema, load the embedding model, embed every
+    table, run one throwaway encode) so the first real question isn't the one that pays for it."""
+    get_schema()
+    _get_table_embeddings()
+    embed_text("warm up")
 
 
 def refresh_table_embeddings() -> None:

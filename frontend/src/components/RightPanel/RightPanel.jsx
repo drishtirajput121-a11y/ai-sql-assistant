@@ -1,7 +1,6 @@
 import QueryDetailsCard from "./QueryDetailsCard";
 import QueryExplanationCard from "./QueryExplanationCard";
 import QueryHistoryCard from "./QueryHistoryCard";
-import DatabaseSchemaCard from "./DatabaseSchemaCard";
 
 export default function RightPanel({ isOpen, width, sessionId, historyVersion, latestResponse }) {
   return (
@@ -12,9 +11,14 @@ export default function RightPanel({ isOpen, width, sessionId, historyVersion, l
       }`}
     >
       <QueryDetailsCard details={latestResponse?.details} />
-      <QueryExplanationCard explanation={latestResponse?.explanation} sql={latestResponse?.sql} />
+      <QueryExplanationCard
+        explanation={latestResponse?.explanation}
+        sql={latestResponse?.sql}
+        historyId={latestResponse?.history_id}
+        // Only explain queries that actually ran (not blocked ones, not "confirm this change" cards)
+        canExplain={Boolean(latestResponse?.validation?.passed && !latestResponse?.confirmation)}
+      />
       <QueryHistoryCard sessionId={sessionId} refreshKey={historyVersion} />
-      <DatabaseSchemaCard />
     </aside>
   );
 }

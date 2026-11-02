@@ -8,7 +8,7 @@ router = APIRouter(prefix="/api/schema", tags=["schema"])
 
 @router.get("")
 def get_database_schema():
-    """Shape matches what the frontend's DatabaseSchemaCard expects:
+    """Shape matches what the frontend's Database Schema page expects:
     a list of tables, each with a list of columns and PK/FK tags."""
     schema = get_schema()
     return {

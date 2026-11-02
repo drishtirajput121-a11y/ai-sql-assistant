@@ -12,18 +12,22 @@ sql/executor, viz/chart_selector) so you can test/demo/explain any one
 of them in isolation.
 """
 
+import logging
+import time
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import DataError, DBAPIError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from app.db.session import get_app_db
-from app.db.models import QueryHistory
+from app.db.models import QueryHistory, User
 from app.schemas.query import (
     QueryRequest, QueryResponse, ValidationResult, QueryDetails, ChartConfig, WriteConfirmation,
 )
 from app.sql import generator, validator, executor, schema_introspector, write_validator, pending_writes, sql_text
 from app.config import settings
 from app.api.routes_settings import get_user_prefs
+from app.auth.deps import get_current_user
 from app.viz import chart_selector
 from app.core import llm_client
 from app.context import conversation_memory
@@ -31,6 +35,7 @@ from app.api.routes_rate_limit import get_daily_count, DAILY_LIMIT, _today_start
 from datetime import timedelta
 
 router = APIRouter(prefix="/api", tags=["query"])
+perf_log = logging.getLogger("uvicorn.error")  # shows up in the normal uvicorn console
 
 
 def _db_error_line(exc: DBAPIError) -> str:
@@ -59,9 +64,14 @@ def _answer_line(rows: int, tables: list[str], cap: int, repaired: bool) -> str:
 
 
 @router.post("/query", response_model=QueryResponse)
-def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
+def run_query(
+    payload: QueryRequest,
+    db: Session = Depends(get_app_db),
+    user: User = Depends(get_current_user),
+):
     question = payload.message
     session_id = payload.session_id
+    request_start = time.perf_counter()
 
     # ── Rate-limit check: 100 queries per day ──
     used_today = get_daily_count(db, session_id)
@@ -102,7 +112,7 @@ def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
         return _propose_write(question, session_id, generation, db)
 
     # The user's saved Settings: row cap, default chart type, database name.
-    prefs = get_user_prefs(db)
+    prefs = get_user_prefs(db, user.id)
     allowed_tables = set(schema_introspector.get_all_table_names())
 
     # 2 + 3. Validate, then execute (read-only, capped to the user's max rows, timed out).
@@ -112,6 +122,7 @@ def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
     sql = generation.sql
     repairs = 0
     exec_error = None
+    db_start = time.perf_counter()
     while True:
         exec_error = None
         problem = None
@@ -136,6 +147,13 @@ def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
 
     generation.sql = sql
     generation.tables_used = sql_text.tables_in_sql(sql, allowed_tables) or generation.tables_used
+
+    # Only SQL that really ran is worth remembering; anything that failed is forgotten so a
+    # repeat of the question gets a fresh attempt instead of replaying a mistake.
+    if exec_error or not validation.passed:
+        llm_client.drop_cached_sql(generation.cache_key)
+    else:
+        llm_client.cache_sql(generation.cache_key, sql)  # the repaired SQL, if it was repaired
 
     if exec_error:
         history_row = QueryHistory(
@@ -192,8 +210,10 @@ def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
         columns, rows, generation.sql, preferred=prefs.default_chart_type
     )
 
-    # 5. Explain in plain English
-    explanation = llm_client.explain_query(generation.sql)
+    # 5. (The plain-English explanation is NOT generated here any more. It was a second,
+    #    blocking LLM call that delayed every result. The frontend now requests it from
+    #    POST /api/explain after the results are already on screen.)
+    explanation = ""
 
     # 6. Remember this turn for follow-up questions
     conversation_memory.add_turn(session_id, question, generation.sql)
@@ -203,7 +223,7 @@ def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
         session_id=session_id,
         question=question,
         generated_sql=generation.sql,
-        explanation=explanation,
+        explanation=None,  # filled in later by /api/explain
         is_blocked=False,
         chart_type=chart_choice.chart_type,
         rows_returned=len(rows),
@@ -213,6 +233,18 @@ def run_query(payload: QueryRequest, db: Session = Depends(get_app_db)):
     db.add(history_row)
     db.commit()
     db.refresh(history_row)
+
+    # One line per question showing where the time went (visible in the uvicorn console).
+    t = generation.timings_ms
+    perf_log.info(
+        "query timing: total=%.0fms | retrieve=%.0fms | llm=%.0fms%s | validate+db=%.0fms%s",
+        (time.perf_counter() - request_start) * 1000,
+        t.get("retrieve", 0),
+        t.get("llm", 0),
+        " (cached)" if generation.from_cache else "",
+        (time.perf_counter() - db_start) * 1000,
+        f" | repairs={repairs}" if repairs else "",
+    )
 
     return QueryResponse(
         intro=_answer_line(len(rows), generation.tables_used, prefs.max_rows, repairs > 0),

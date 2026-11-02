@@ -6,6 +6,12 @@ All calls to the Claude API go through this one wrapper, so:
   or caring which LLM is behind it
 """
 
+import hashlib
+import threading
+import time
+from collections import OrderedDict
+
+import httpx
 from openai import OpenAI
 
 from app.config import settings
@@ -14,7 +20,69 @@ from app.core import prompt_templates as prompts
 _client = OpenAI(
     base_url="https://openrouter.ai/api/v1",
     api_key=settings.openrouter_api_key,
+    timeout=httpx.Timeout(settings.llm_timeout_seconds, connect=5.0),
+    max_retries=settings.llm_max_retries,
 )
+
+
+class _TTLCache:
+    """Tiny thread-safe LRU cache whose entries also expire."""
+
+    def __init__(self, max_entries: int, ttl_seconds: float):
+        self._data: OrderedDict[str, tuple[float, str]] = OrderedDict()
+        self._lock = threading.Lock()
+        self._max = max_entries
+        self._ttl = ttl_seconds
+
+    def get(self, key: str) -> str | None:
+        with self._lock:
+            hit = self._data.get(key)
+            if hit is None:
+                return None
+            stored_at, value = hit
+            if time.monotonic() - stored_at > self._ttl:
+                del self._data[key]
+                return None
+            self._data.move_to_end(key)
+            return value
+
+    def put(self, key: str, value: str) -> None:
+        if not value:
+            return
+        with self._lock:
+            self._data[key] = (time.monotonic(), value)
+            self._data.move_to_end(key)
+            while len(self._data) > self._max:
+                self._data.popitem(last=False)
+
+    def drop(self, key: str) -> None:
+        with self._lock:
+            self._data.pop(key, None)
+
+
+# SQL that was generated, validated AND ran successfully, keyed by everything that went into
+# the prompt (question + schema + conversation + hints + model). Same inputs -> same SQL
+# (temperature 0), so re-asking costs no LLM call at all.
+_sql_cache = _TTLCache(settings.sql_cache_max_entries, settings.sql_cache_ttl_seconds)
+# Plain-English explanations depend only on the SQL text.
+_explain_cache = _TTLCache(settings.sql_cache_max_entries, 3600)
+
+
+def sql_cache_key(question: str, schema_context: str, conversation_context: str, hints: str = "") -> str:
+    raw = "\x00".join([settings.llm_model, schema_context, conversation_context, hints, question])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def get_cached_sql(key: str) -> str | None:
+    return _sql_cache.get(key)
+
+
+def cache_sql(key: str, sql: str) -> None:
+    _sql_cache.put(key, sql)
+
+
+def drop_cached_sql(key: str) -> None:
+    _sql_cache.drop(key)
 
 
 def _ask(system_prompt: str, user_message: str, max_tokens: int = 1024, temperature: float = 0.3) -> str:
@@ -46,8 +114,13 @@ def repair_sql(question: str, schema_context: str, bad_sql: str, error: str) -> 
 
 
 def explain_query(sql: str) -> str:
+    cached = _explain_cache.get(sql)
+    if cached is not None:
+        return cached
     system_prompt = "You are a helpful assistant that explains SQL queries clearly."
-    return _ask(system_prompt, prompts.explanation_prompt(sql), max_tokens=300)
+    text = _ask(system_prompt, prompts.explanation_prompt(sql), max_tokens=300)
+    _explain_cache.put(sql, text)
+    return text
 
 
 def optimize_query(sql: str, schema_context: str) -> str:

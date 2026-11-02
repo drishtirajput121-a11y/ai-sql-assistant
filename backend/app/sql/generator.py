@@ -10,7 +10,8 @@ Accuracy design (why this isn't just "retrieve top-k tables and hope"):
   * The model is told which tables the user's words most likely refer to, typos corrected.
 """
 
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 
 from app.config import settings
 from app.context import conversation_memory
@@ -27,6 +28,9 @@ class GenerationResult:
     tables_used: list[str]  # tables the generated SQL actually uses
     schema_context: str  # handed to the repair step (and the optimizer) afterwards
     is_ambiguous: bool = False  # True = doesn't look like a database question at all
+    cache_key: str = ""  # lets the route store/forget this SQL once it knows whether it worked
+    from_cache: bool = False
+    timings_ms: dict = field(default_factory=dict)  # {"retrieve": .., "llm": ..} for the perf log
 
 
 def build_schema_context(schema: dict, retrieved: list) -> str:
@@ -55,7 +59,9 @@ def format_hints(match: LexicalMatch) -> str:
 
 
 def generate_sql_for_question(question: str, session_id: str) -> GenerationResult:
+    t0 = time.perf_counter()
     retrieved, lexical = retrieve_with_hints(question)
+    retrieve_ms = (time.perf_counter() - t0) * 1000
 
     if not retrieved:
         # Nothing in the schema was even weakly relevant — skip the LLM call entirely
@@ -65,13 +71,32 @@ def generate_sql_for_question(question: str, session_id: str) -> GenerationResul
     schema = get_schema()
     schema_context = build_schema_context(schema, retrieved)
 
-    sql = llm_client.generate_sql(
-        question=question,
-        schema_context=schema_context,
-        conversation_context=conversation_memory.format_history_for_prompt(session_id),
-        hints=format_hints(lexical),
-    )
+    conversation_context = conversation_memory.format_history_for_prompt(session_id)
+    hints = format_hints(lexical)
+
+    # Same question + same schema + same conversation + same model => same SQL. If we've
+    # already produced SQL for exactly this that ran fine, skip the (slow) LLM call.
+    cache_key = llm_client.sql_cache_key(question, schema_context, conversation_context, hints)
+    sql = llm_client.get_cached_sql(cache_key)
+    from_cache = sql is not None
+
+    t1 = time.perf_counter()
+    if not from_cache:
+        sql = llm_client.generate_sql(
+            question=question,
+            schema_context=schema_context,
+            conversation_context=conversation_context,
+            hints=hints,
+        )
+    llm_ms = (time.perf_counter() - t1) * 1000
 
     # "Tables used" = what the SQL really touches (fall back to retrieval if it can't be read)
     tables_used = tables_in_sql(sql, schema.keys()) or [t.name for t in retrieved]
-    return GenerationResult(sql=sql, tables_used=tables_used, schema_context=schema_context)
+    return GenerationResult(
+        sql=sql,
+        tables_used=tables_used,
+        schema_context=schema_context,
+        cache_key=cache_key,
+        from_cache=from_cache,
+        timings_ms={"retrieve": retrieve_ms, "llm": llm_ms},
+    )

@@ -1,11 +1,6 @@
 // All mock data lives here. Replace these exports with real API calls
 // (e.g. fetch("/api/query") ) once the FastAPI backend is connected.
 
-export const currentUser = {
-  name: "Drishti Rajput",
-  initials: "D",
-};
-
 export const connectionStatus = {
   label: "Connected to PostgreSQL",
   connected: true,
@@ -15,7 +10,6 @@ export const navItems = [
   { id: "home", label: "Home", icon: "Home", path: "/" },
   { id: "new-query", label: "New Query", icon: "Plus", path: "/new-query" },
   { id: "query-history", label: "Query History", icon: "History", path: "/query-history" },
-  { id: "database-schema", label: "Database Schema", icon: "Database", path: "/database-schema" },
   { id: "settings", label: "Settings", icon: "Settings", path: "/settings" },
 ];
 
@@ -33,12 +27,6 @@ export const quickActions = [
     subtitle: "Explore database structure",
     icon: "Database",
     path: "/database-schema",
-  },
-  {
-    id: "generate-erd",
-    title: "Generate ER Diagram",
-    subtitle: "Visualize relationships",
-    icon: "Workflow",
   },
 ];
 

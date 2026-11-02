@@ -1,6 +1,7 @@
-import { currentUser } from "../../data/mockData";
+import { getInitials, useAuth } from "../../context/AuthContext";
 
 export default function UserMessage({ text, time }) {
+  const { user } = useAuth();
   return (
     <div className="flex items-start justify-end gap-3">
       {/* min-w-0 + break-words: a long question wraps to the next line instead of widening the chat */}
@@ -11,7 +12,7 @@ export default function UserMessage({ text, time }) {
         </span>
       </div>
       <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-brand-600 text-sm font-semibold text-white">
-        {currentUser.initials}
+        {getInitials(user.name)}
       </span>
     </div>
   );

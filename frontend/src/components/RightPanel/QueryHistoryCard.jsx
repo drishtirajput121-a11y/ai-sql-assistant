@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { History, MessageSquare, ChevronRight } from "lucide-react";
 import PanelCard from "./PanelCard";
 
-const API_BASE = "http://localhost:8000";
+import { API_BASE, authFetch } from "../../services/api";
 
 function formatTime(isoString) {
   return new Date(isoString).toLocaleString([], {
@@ -21,7 +21,7 @@ export default function QueryHistoryCard({ sessionId, refreshKey }) {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetch(`${API_BASE}/api/history?session_id=${encodeURIComponent(sessionId)}&limit=10`)
+    authFetch(`${API_BASE}/api/history?session_id=${encodeURIComponent(sessionId)}&limit=10`)
       .then((res) => res.json())
       .then((data) => {
         if (!cancelled) setItems(data.items || []);
