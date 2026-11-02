@@ -1,10 +1,8 @@
 """
 Typo-tolerant NAME matching between a question and the schema.
 
-Embeddings (rag/embeddings.py) are good at meaning but poor at exact names:
-"show me all ordersa" has no reliable embedding link to the table `orders`, and
-`order_items` (which repeats "order_id", "order_item_id") can outscore it.
-This module adds the missing signal with plain string matching:
+Exact names matter most when picking tables: "show me all ordersa" must find the
+table `orders`, and `orders` must beat `order_items`. Plain string matching handles that:
 
   * plural / singular tolerant     ("customer" ~ customers)
   * typo tolerant                  ("ordersa" ~ orders, "custmers" ~ customers)

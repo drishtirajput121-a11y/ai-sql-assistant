@@ -30,8 +30,7 @@ class TableInfo:
     columns: list[ColumnInfo] = field(default_factory=list)
 
     def as_text(self) -> str:
-        """Flat text description used both for the LLM prompt and for
-        generating this table's embedding in rag/embeddings.py."""
+        """Flat text description of this table, used in the LLM prompt."""
         col_descriptions = ", ".join(
             f"{c.name} ({c.type}{' PK' if c.is_primary_key else ''}"
             f"{' FK->' + c.foreign_key_ref if c.foreign_key_ref else ''})"

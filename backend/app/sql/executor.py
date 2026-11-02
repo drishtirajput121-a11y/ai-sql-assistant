@@ -4,7 +4,7 @@ Still applies its own defense-in-depth on top of that:
 - Explicitly marks the transaction READ ONLY at the Postgres level,
   so even a validator bug can't result in a write actually landing
 - Adds a LIMIT if the query doesn't already have one
-- Relies on the statement_timeout set on the connection in db/session.py
+- Sets a per-transaction statement_timeout (SET LOCAL), so a slow query can't hang the server
 """
 
 import time
@@ -15,6 +15,11 @@ from sqlalchemy import text
 
 from app.db.session import target_engine, write_engine
 from app.config import settings
+
+
+def _set_timeout(conn) -> None:
+    """Applies to the current transaction only, so it also works behind Neon's pooler."""
+    conn.execute(text(f"SET LOCAL statement_timeout = {int(settings.query_timeout_seconds * 1000)}"))
 
 
 def _ensure_limit(sql: str, max_rows: int | None = None) -> str:
@@ -49,6 +54,7 @@ def execute_query(sql: str, max_rows: int | None = None) -> tuple[list[str], lis
             # Belt-and-suspenders: even if a write somehow got past the
             # validator, Postgres itself will refuse to execute it here.
             conn.execute(text("SET TRANSACTION READ ONLY"))
+            _set_timeout(conn)
             result = conn.execute(text(safe_sql))
             columns = list(result.keys())
             rows = [dict(zip(columns, row)) for row in result.fetchall()]
@@ -74,6 +80,7 @@ def execute_write(sql: str) -> tuple[int, float]:
     start = time.perf_counter()
     with write_engine.connect() as conn:
         with conn.begin():  # commits on success, rolls back on any exception
+            _set_timeout(conn)
             result = conn.execute(text(sql))
             affected = max(result.rowcount, 0)
     return affected, (time.perf_counter() - start) * 1000
@@ -90,6 +97,7 @@ def execute_write_many(statements: list[str]) -> tuple[list[int], float]:
     counts: list[int] = []
     with write_engine.connect() as conn:
         with conn.begin():
+            _set_timeout(conn)
             for sql in statements:
                 counts.append(max(conn.execute(text(sql)).rowcount, 0))
     return counts, (time.perf_counter() - start) * 1000

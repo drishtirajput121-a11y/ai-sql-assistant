@@ -1,6 +1,6 @@
 import * as Icons from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { quickActions } from "../../data/mockData";
+import { quickActions } from "../../data/navigation";
 
 export default function QuickActions() {
   const { pathname } = useLocation();

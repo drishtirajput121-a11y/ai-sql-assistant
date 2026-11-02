@@ -1,7 +1,6 @@
-"""Speed-related behaviour: SQL cache, explanation off the critical path, warm-up locking."""
+"""Speed-related behaviour: SQL cache, explanation off the critical path."""
 
 import os
-import threading
 import time
 
 os.environ.setdefault("TARGET_DATABASE_URL", "postgresql+psycopg2://u:p@localhost/db")
@@ -178,28 +177,3 @@ def test_explain_rejects_empty_and_oversized_sql(client):
     c, _ = client
     assert c.post("/api/explain", json={"sql": ""}).status_code == 422
     assert c.post("/api/explain", json={"sql": "x" * 5001}).status_code == 422
-
-
-# ───────────────────────── embeddings: one load only ─────────────────────────
-
-def test_model_loads_once_even_with_concurrent_callers(monkeypatch):
-    import sys
-    import types
-
-    from app.rag import embeddings
-
-    loads = []
-
-    class FakeModel:
-        def __init__(self, name):
-            time.sleep(0.05)               # a slow load, so threads overlap
-            loads.append(name)
-
-    fake_module = types.SimpleNamespace(SentenceTransformer=FakeModel)
-    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
-    monkeypatch.setattr(embeddings, "_model", None)
-
-    threads = [threading.Thread(target=embeddings._get_model) for _ in range(6)]
-    [t.start() for t in threads]
-    [t.join() for t in threads]
-    assert len(loads) == 1

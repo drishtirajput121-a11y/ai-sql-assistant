@@ -51,6 +51,7 @@ class QueryHistory(Base):
     # keeps the row, so the 100-queries-per-day rate limit (which counts rows in
     # this table) can't be reset by clearing history.
     is_deleted = Column(Boolean, default=False, nullable=False)
+    workspace_id = Column(String, nullable=True, index=True)
 
 
 class UserSettings(Base):
@@ -63,3 +64,56 @@ class UserSettings(Base):
     show_sql_by_default = Column(Boolean, default=True)
     show_explanation_by_default = Column(Boolean, default=True)
     database_display_name = Column(String, default="PostgreSQL")
+
+
+class CsvUpload(Base):
+    __tablename__ = "csv_uploads"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    user_id = Column(String, nullable=False, index=True)
+    workspace_id = Column(String, nullable=True, index=True)
+    filename = Column(String, nullable=False)
+    table_name = Column(String, nullable=False)
+    row_count = Column(Integer, nullable=True)
+    column_info = Column(Text, nullable=True)  # JSON string
+    sensitive_columns = Column(Text, nullable=True)  # JSON list
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Workspace(Base):
+    __tablename__ = "workspaces"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    name = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    owner_id = Column(String, nullable=False, index=True)
+    restricted_tables = Column(Text, nullable=True)  # comma-separated list
+    restricted_columns = Column(Text, nullable=True)  # comma-separated list
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class WorkspaceMember(Base):
+    __tablename__ = "workspace_members"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    workspace_id = Column(String, nullable=False, index=True)
+    user_id = Column(String, nullable=False, index=True)
+    role = Column(String, nullable=False, default="viewer")  # admin | analyst | viewer
+    invited_by = Column(String, nullable=True)
+    joined_at = Column(DateTime, default=datetime.utcnow)
+
+
+class WorkspaceInvite(Base):
+    __tablename__ = "workspace_invites"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    workspace_id = Column(String, nullable=False, index=True)
+    token = Column(String, unique=True, nullable=False, index=True)
+    email = Column(String, nullable=True)
+    role = Column(String, nullable=False, default="viewer")
+    expires_at = Column(DateTime, nullable=False)
+    used = Column(Boolean, default=False)
+    created_by = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+

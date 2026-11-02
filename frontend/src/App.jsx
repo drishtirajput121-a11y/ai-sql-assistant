@@ -12,6 +12,8 @@ import SettingsPage from "./pages/SettingsPage";
 import SampleQueriesPage from "./pages/SampleQueriesPage";
 import LoginPage from "./pages/LoginPage";
 import SignupPage from "./pages/SignupPage";
+import WorkspacesPage from "./pages/WorkspacesPage";
+import JoinWorkspacePage from "./pages/JoinWorkspacePage";
 import { useAuth } from "./context/AuthContext";
 import { Loader2 } from "lucide-react";
 
@@ -145,6 +147,14 @@ function AppShell() {
             <Route path="/database-schema" element={<DatabaseSchemaPage />} />
             <Route path="/sample-queries" element={<SampleQueriesPage onSelectSample={setPrefill} />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route
+              path="/workspaces"
+              element={
+                <div className="scrollbar-thin flex-1 overflow-y-auto">
+                  <WorkspacesPage />
+                </div>
+              }
+            />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
 
@@ -186,6 +196,7 @@ export default function App() {
     <Routes>
       <Route path="/login" element={isAuthenticated ? <Navigate to="/" replace /> : <LoginPage />} />
       <Route path="/signup" element={isAuthenticated ? <Navigate to="/" replace /> : <SignupPage />} />
+      <Route path="/join/:token" element={<JoinWorkspacePage />} />
       <Route
         path="/*"
         element={

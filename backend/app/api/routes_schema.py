@@ -1,7 +1,6 @@
 from fastapi import APIRouter
 
 from app.sql.schema_introspector import get_schema, refresh_schema_cache
-from app.rag.retriever import refresh_table_embeddings
 
 router = APIRouter(prefix="/api/schema", tags=["schema"])
 
@@ -33,5 +32,4 @@ def get_database_schema():
 def refresh_schema():
     """Call this after altering the target database's structure."""
     refresh_schema_cache()
-    refresh_table_embeddings()
     return {"status": "refreshed"}

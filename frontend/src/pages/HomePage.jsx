@@ -1,5 +1,7 @@
-import { Sparkles, Database, ArrowRight, Zap, Shield, BarChart3 } from "lucide-react";
+import { useState } from "react";
+import { Sparkles, Database, ArrowRight, Zap, Shield, BarChart3, Upload, Users } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import CsvUploadModal from "../components/Csv/CsvUploadModal";
 
 const features = [
   {
@@ -24,6 +26,7 @@ const features = [
 
 export default function HomePage() {
   const navigate = useNavigate();
+  const [showCsvUpload, setShowCsvUpload] = useState(false);
 
   return (
     <div className="flex min-h-full flex-col items-center justify-center px-4 py-12">
@@ -39,14 +42,32 @@ export default function HomePage() {
           Turn your natural-language questions into SQL queries, validated results, and beautiful visualizations — all in seconds.
         </p>
 
-        <button
-          onClick={() => navigate("/new-query")}
-          className="mt-8 inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-brand-600 to-indigo-500 px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-brand-600/25 transition-all hover:shadow-xl hover:shadow-brand-600/30"
-        >
-          <Sparkles size={18} />
-          Start a New Query
-          <ArrowRight size={16} />
-        </button>
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+          <button
+            onClick={() => navigate("/new-query")}
+            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-brand-600 to-indigo-500 px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-brand-600/25 transition-all hover:shadow-xl hover:shadow-brand-600/30"
+          >
+            <Sparkles size={18} />
+            Start a New Query
+            <ArrowRight size={16} />
+          </button>
+
+          <button
+            onClick={() => setShowCsvUpload(true)}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3.5 text-sm font-semibold text-slate-700 shadow-sm transition-all hover:border-brand-500 hover:bg-slate-50 hover:text-brand-600"
+          >
+            <Upload size={18} className="text-brand-600" />
+            Upload CSV
+          </button>
+
+          <button
+            onClick={() => navigate("/workspaces")}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3.5 text-sm font-semibold text-slate-700 shadow-sm transition-all hover:border-brand-500 hover:bg-slate-50 hover:text-brand-600"
+          >
+            <Users size={18} className="text-brand-600" />
+            Workspaces
+          </button>
+        </div>
       </div>
 
       {/* Feature cards */}
@@ -66,6 +87,38 @@ export default function HomePage() {
           </div>
         ))}
       </div>
+
+      {/* CSV Processing Spotlight Banner */}
+      <div className="mt-6 w-full max-w-3xl">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 rounded-2xl border border-brand-200 bg-gradient-to-r from-brand-50 via-indigo-50 to-purple-50 p-6 shadow-sm">
+          <div className="flex items-center gap-4">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-indigo-600 text-white shadow-md">
+              <Upload size={22} />
+            </div>
+            <div>
+              <h3 className="font-semibold text-slate-800">Smart CSV Upload & Processing</h3>
+              <p className="mt-1 text-xs text-slate-600">
+                Automatic NULL calculation, data type detection, duplicate checks, and sensitive column masking.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => setShowCsvUpload(true)}
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-semibold text-white shadow hover:bg-brand-700"
+          >
+            <Upload size={14} /> Upload File
+          </button>
+        </div>
+      </div>
+
+      {showCsvUpload && (
+        <CsvUploadModal
+          onClose={() => setShowCsvUpload(false)}
+          onSuccess={(result) => {
+            console.log("CSV Uploaded successfully:", result);
+          }}
+        />
+      )}
     </div>
   );
 }

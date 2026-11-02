@@ -3,7 +3,7 @@ Ties together: find the relevant tables -> build schema context -> call the LLM 
 return generated SQL.
 
 Accuracy design (why this isn't just "retrieve top-k tables and hope"):
-  * Retrieval is hybrid: embeddings (meaning) + typo-tolerant name matching (rag/lexical.py).
+  * Retrieval is name-based: typo-tolerant name matching (rag/lexical.py).
   * If the schema is small (<= schema_full_context_max_tables) the model sees EVERY table,
     with the most relevant ones listed first. A retrieval mistake can then no longer hide
     the table the user actually meant. Only large schemas are narrowed to the top-k.

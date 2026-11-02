@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import NavItem from "./NavItem";
 import QuickActions from "./QuickActions";
 import SidebarFooter from "./SidebarFooter";
-import { navItems } from "../../data/mockData";
+import { navItems } from "../../data/navigation";
 
 export default function Sidebar() {
   const { pathname } = useLocation();

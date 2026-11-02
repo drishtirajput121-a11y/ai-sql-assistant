@@ -1,9 +1,12 @@
 /**
  * Centralized API helper — every backend call goes through here.
- * Makes it trivial to swap the base URL, add auth headers later, etc.
+ *
+ * The backend URL comes from VITE_API_URL (set it in Vercel -> Settings -> Environment
+ * Variables to your Render URL, e.g. https://ai-sql-assistant-api.onrender.com).
+ * Falls back to localhost for local development.
  */
 
-export const API_BASE = "http://localhost:8000";
+export const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/+$/, "");
 
 /* ---------- login token (JWT) ---------- */
 
@@ -113,8 +116,10 @@ export function fetchMe() {
 
 /* ---------- Query ---------- */
 
-export function runQuery(message, session_id) {
-  return _post("/api/query", { message, session_id });
+export function runQuery(message, session_id, workspace_id = null) {
+  const payload = { message, session_id };
+  if (workspace_id) payload.workspace_id = workspace_id;
+  return _post("/api/query", payload);
 }
 
 
@@ -214,3 +219,75 @@ export function updateSettings(payload) {
 export function fetchRateLimit(session_id = "default") {
   return _get(`/api/rate-limit?session_id=${encodeURIComponent(session_id)}`);
 }
+
+
+/* ---------- CSV Upload ---------- */
+
+export async function uploadCsv(file, workspaceId = null) {
+  const formData = new FormData();
+  formData.append("file", file);
+  if (workspaceId) formData.append("workspace_id", workspaceId);
+  const res = await fetch(`${API_BASE}/api/csv/upload`, {
+    method: "POST",
+    headers: _headers(), // no Content-Type so browser sets multipart boundary
+    body: formData,
+  });
+  return _json(res);
+}
+
+export function fetchCsvUploads() {
+  return _get("/api/csv/uploads");
+}
+
+
+/* ---------- Workspaces ---------- */
+
+export function fetchWorkspaces() {
+  return _get("/api/workspaces");
+}
+
+export function createWorkspace(name, description = "") {
+  return _post("/api/workspaces", { name, description });
+}
+
+export function getWorkspace(id) {
+  return _get(`/api/workspaces/${id}`);
+}
+
+export function updateWorkspace(id, payload) {
+  return _put(`/api/workspaces/${id}`, payload);
+}
+
+export function deleteWorkspace(id) {
+  return _delete(`/api/workspaces/${id}`);
+}
+
+export function fetchWorkspaceMembers(workspaceId) {
+  return _get(`/api/workspaces/${workspaceId}/members`);
+}
+
+export function removeWorkspaceMember(workspaceId, userId) {
+  return _delete(`/api/workspaces/${workspaceId}/members/${userId}`);
+}
+
+export function updateMemberRole(workspaceId, userId, role) {
+  return _put(`/api/workspaces/${workspaceId}/members/${userId}`, { role });
+}
+
+export function createWorkspaceInvite(workspaceId, email, role) {
+  return _post(`/api/workspaces/${workspaceId}/invite`, { email, role });
+}
+
+export function previewInvite(token) {
+  return _get(`/api/workspaces/join/${token}`);
+}
+
+export function acceptInvite(token) {
+  return _post(`/api/workspaces/join/${token}`, {});
+}
+
+export function fetchWorkspaceHistory(workspaceId, limit = 50) {
+  return _get(`/api/workspaces/${workspaceId}/history?limit=${limit}`);
+}
+
+

@@ -1,105 +1,34 @@
 # AI SQL Assistant — Backend
 
-FastAPI backend implementing: natural language → SQL generation (with
-RAG-based schema retrieval), safety validation, read-only execution,
-automatic chart selection, conversational context, and query history.
+FastAPI service: natural language → SQL, safety validation, read-only execution, automatic chart
+selection, conversation memory and query history. **Deployment and local-run instructions are in the
+[root README](../README.md).**
 
-## Quick start (Docker — recommended for the demo)
+## How a request flows (`POST /api/query`)
 
-```bash
-cp .env.example .env
-# edit .env and set OPENROUTER_API_KEY
+1. `context/conversation_memory.py` — last few turns of this session, so follow-ups ("now filter by city") work
+2. `rag/retriever.py` + `rag/lexical.py` — typo-tolerant matching of the question to table names
+3. `sql/generator.py` — builds the prompt and calls the LLM (`core/llm_client.py`)
+4. `sql/validator.py` — `sqlglot` AST check: a single safe `SELECT` on known tables, otherwise blocked
+5. `sql/executor.py` — runs it as the **read-only role**, in a `READ ONLY` transaction, with a `LIMIT` and a statement timeout
+6. `viz/chart_selector.py` — picks bar / line / scatter / table
+7. Everything is saved to `query_history` in the **app database** (separate from the data being queried)
 
-docker compose up --build
-```
+## Endpoints
 
-This starts Postgres (seeded with a 12-table demo e-commerce schema —
-see `seed/`) and the backend together. API available at
-`http://localhost:8000`, interactive docs at `http://localhost:8000/docs`.
+- `POST /api/auth/signup`, `POST /api/auth/login` — public; everything else needs the login token
+- `POST /api/query` — ask a question
+- `POST /api/query/confirm` — run a confirmed INSERT/UPDATE/DELETE (only if `WRITE_DATABASE_URL` is set)
+- `GET /api/schema`, `POST /api/schema/refresh` — introspected schema
+- `GET /api/history`, `GET /api/samples`, `GET/PUT /api/settings`, `GET /api/rate-limit`
+- `POST /api/explain`, `POST /api/optimize`, `POST /api/explain-simple`
+- `GET /health` — used by Render's health check
 
-## Quick start (without Docker)
+Interactive docs: `/docs`.
 
-You'll need a Postgres instance running locally.
+## Design choices
 
-```bash
-python -m venv venv
-source venv/bin/activate   # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-
-# Load the demo schema + read-only role into your local Postgres:
-psql -U your_admin_user -d your_db -f seed/01_schema_and_seed_data.sql
-psql -U your_admin_user -d your_db -f seed/02_readonly_role.sql
-
-cp .env.example .env
-# edit .env: set OPENROUTER_API_KEY and TARGET_DATABASE_URL
-
-uvicorn app.main:app --reload
-```
-
-## How a request flows through the pipeline
-
-`POST /api/query` with `{ "message": "...", "session_id": "..." }` does,
-in order:
-
-1. **`context/conversation_memory.py`** — pulls the last few turns for
-   this session, so follow-up questions ("now filter by region") work
-2. **`rag/retriever.py`** — embeds the question, compares against
-   cached table embeddings (`rag/embeddings.py`), returns the top-k
-   most relevant tables instead of dumping the whole schema into the prompt
-3. **`sql/generator.py`** — calls the LLM (`core/llm_client.py`) with
-   only those tables + the conversation context, gets back SQL
-4. **`sql/validator.py`** — parses the SQL with `sqlglot` and rejects
-   anything that isn't a single, safe, whitelisted-table `SELECT`
-   — **this is a deterministic check, not an LLM call**, by design
-5. **`sql/executor.py`** — runs the validated SQL against Postgres
-   through a **read-only role** (`seed/02_readonly_role.sql`), with a
-   forced `SET TRANSACTION READ ONLY`, a `LIMIT`, and a statement timeout
-6. **`viz/chart_selector.py`** — picks bar/line/scatter/table based on
-   column types and row count
-7. Everything is saved to `query_history` (the app's own SQLite/Postgres
-   table, separate from the target database) and returned to the frontend
-
-## Other endpoints
-
-- `GET /api/schema` — introspected schema, feeds the frontend's Database
-  Schema panel
-- `POST /api/schema/refresh` — re-reads the schema + re-embeds tables,
-  call this after altering the target database's structure
-- `GET /api/history?session_id=...` — recent queries for the Query
-  History panel
-- `POST /api/optimize` — powers the "Optimize Query" button
-- `POST /api/explain-simple` — powers the "Explain in Simple Terms" button
-
-## Why these specific choices
-
-- **No LangChain** — raw OpenRouter/OpenAI API calls + hand-written retrieval.
-  Slightly more code, but every piece is something you wrote and can
-  explain line-by-line in a viva, rather than "the framework does that part."
-- **Local embeddings (`sentence-transformers`)**, not a paid embeddings
-  API — free, offline, no extra API key to manage, good enough for
-  comparing short schema descriptions.
-- **Security validation is NOT an LLM call.** Deliberately deterministic
-  (`sqlglot` AST checks + a real read-only DB role) rather than asking
-  the AI "is this query safe?" — an LLM judging its own safety is not
-  something you want to rely on.
-- **Two separate databases**: the app's own `query_history` table lives
-  separately from the target database you're querying, so the app's
-  bookkeeping never touches (or risks) the user's actual data.
-
-## Connecting the frontend
-
-The frontend's `handleSend` in `App.jsx` should call:
-
-```js
-const res = await fetch("http://localhost:8000/api/query", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ message, session_id: "default" }),
-});
-const data = await res.json();
-```
-
-`data` matches the shape of `QueryResponse` in `app/schemas/query.py` —
-map its fields onto the props each frontend card already expects
-(`SQLBlock`, `ResultsTable`, `ResultsChart`, `QueryDetailsCard`, etc.)
-instead of the mock data currently in `mockData.js`.
+- **No LangChain, no embedding model** — raw OpenAI-compatible calls plus plain name matching. The whole backend
+  installs in seconds and runs comfortably in 512 MB of RAM (a local embedding model needs PyTorch and would not).
+- **Safety is not an LLM call** — `sqlglot` checks plus a real read-only database role.
+- **Two databases** — the app's own tables never share a database with the data users can query.

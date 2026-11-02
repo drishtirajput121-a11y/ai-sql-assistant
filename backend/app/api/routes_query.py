@@ -20,7 +20,7 @@ from sqlalchemy.exc import DataError, DBAPIError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from app.db.session import get_app_db
-from app.db.models import QueryHistory, User
+from app.db.models import QueryHistory, User, Workspace, WorkspaceMember
 from app.schemas.query import (
     QueryRequest, QueryResponse, ValidationResult, QueryDetails, ChartConfig, WriteConfirmation,
 )
@@ -87,6 +87,46 @@ def run_query(
             },
         )
 
+    # ── Workspace & Role permission checks ──
+    user_role = "analyst"
+    restricted_tables = None
+    restricted_columns = None
+    if payload.workspace_id:
+        ws = db.get(Workspace, payload.workspace_id)
+        if ws:
+            if ws.owner_id == user.id:
+                user_role = "admin"
+            else:
+                m = db.query(WorkspaceMember).filter(
+                    WorkspaceMember.workspace_id == payload.workspace_id,
+                    WorkspaceMember.user_id == user.id
+                ).first()
+                if not m:
+                    raise HTTPException(403, "You are not a member of this workspace.")
+                user_role = m.role
+
+            if ws.restricted_tables:
+                restricted_tables = {t.strip().lower() for t in ws.restricted_tables.split(",") if t.strip()}
+            if ws.restricted_columns:
+                restricted_columns = {c.strip().lower() for c in ws.restricted_columns.split(",") if c.strip()}
+
+    if user_role == "viewer":
+        return QueryResponse(
+            intro="Permission restricted: Viewers have read-only access in this workspace.",
+            sql="",
+            validation=ValidationResult(
+                passed=False,
+                message="Permission denied: Viewers cannot execute SQL queries in this workspace. Please ask an Admin or Analyst."
+            ),
+            columns=[],
+            rows=[],
+            chart=ChartConfig(chart_type="table"),
+            explanation="",
+            details=QueryDetails(database="PostgreSQL", execution_time_ms=0, rows_returned=0),
+            tables_used=[],
+            history_id="",
+        )
+
     # 1. RAG retrieval + SQL generation
     generation = generator.generate_sql_for_question(question, session_id)
 
@@ -109,7 +149,23 @@ def run_query(
     #     run here. They're validated, stored server-side, and sent back with a
     #     confirmation request — see routes_write.py for what "Yes" does.
     if write_validator.classify_sql(generation.sql) == "write":
-        return _propose_write(question, session_id, generation, db)
+        if user_role == "analyst":
+            return QueryResponse(
+                intro="Write operation blocked by workspace permissions.",
+                sql=generation.sql,
+                validation=ValidationResult(
+                    passed=False,
+                    message="Permission denied: Analysts can only execute read-only queries (SELECT). Write operations require Admin permission."
+                ),
+                columns=[],
+                rows=[],
+                chart=ChartConfig(chart_type="table"),
+                explanation="",
+                details=QueryDetails(database="PostgreSQL", execution_time_ms=0, rows_returned=0),
+                tables_used=generation.tables_used,
+                history_id="",
+            )
+        return _propose_write(question, session_id, generation, db, workspace_id=payload.workspace_id)
 
     # The user's saved Settings: row cap, default chart type, database name.
     prefs = get_user_prefs(db, user.id)
@@ -126,7 +182,13 @@ def run_query(
     while True:
         exec_error = None
         problem = None
-        validation = validator.validate_sql(sql, allowed_tables)
+        validation = validator.validate_sql(
+            sql,
+            allowed_tables,
+            restricted_tables=restricted_tables,
+            restricted_columns=restricted_columns,
+            user_role=user_role,
+        )
 
         if validation.passed:
             try:
@@ -163,6 +225,7 @@ def run_query(
             is_blocked=True,
             block_reason=f"Execution failed: {exec_error}",
             tables_used=",".join(generation.tables_used),
+            workspace_id=payload.workspace_id,
         )
         db.add(history_row)
         db.commit()
@@ -188,6 +251,7 @@ def run_query(
             is_blocked=True,
             block_reason=validation.message,
             tables_used=",".join(generation.tables_used),
+            workspace_id=payload.workspace_id,
         )
         db.add(history_row)
         db.commit()
@@ -229,6 +293,7 @@ def run_query(
         rows_returned=len(rows),
         execution_time_ms=elapsed_ms,
         tables_used=",".join(generation.tables_used),
+        workspace_id=payload.workspace_id,
     )
     db.add(history_row)
     db.commit()
@@ -269,7 +334,7 @@ def run_query(
     )
 
 
-def _propose_write(question: str, session_id: str, generation, db: Session) -> QueryResponse:
+def _propose_write(question: str, session_id: str, generation, db: Session, workspace_id: str | None = None) -> QueryResponse:
     """Validate a data-changing statement and ask the user before doing anything."""
     allowed_tables = set(schema_introspector.get_all_table_names())
     check = write_validator.validate_write_sql(generation.sql, allowed_tables)
@@ -282,6 +347,7 @@ def _propose_write(question: str, session_id: str, generation, db: Session) -> Q
             is_blocked=True,
             block_reason=check.message,
             tables_used=",".join(generation.tables_used),
+            workspace_id=workspace_id,
         )
         db.add(row)
         db.commit()
@@ -309,6 +375,7 @@ def _propose_write(question: str, session_id: str, generation, db: Session) -> Q
         is_blocked=True,
         block_reason="Data-changing request — waiting for confirmation, so it has not run.",
         tables_used=",".join(generation.tables_used),
+        workspace_id=workspace_id,
     )
     db.add(row)
     db.commit()

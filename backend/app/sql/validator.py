@@ -53,7 +53,18 @@ class ValidationResult:
     tables_referenced: set[str] = field(default_factory=set)
 
 
-def validate_sql(sql: str, allowed_tables: set[str]) -> ValidationResult:
+def validate_sql(
+    sql: str,
+    allowed_tables: set[str],
+    restricted_tables: set[str] | None = None,
+    restricted_columns: set[str] | None = None,
+    user_role: str | None = None,
+) -> ValidationResult:
+    if user_role == "viewer":
+        return ValidationResult(
+            False, "Permission denied: Viewers have read-only access and cannot execute SQL queries."
+        )
+
     cleaned = sql.strip().rstrip(";")
     if not cleaned:
         return ValidationResult(False, "No query was generated.")
@@ -98,6 +109,15 @@ def validate_sql(sql: str, allowed_tables: set[str]) -> ValidationResult:
             tables_referenced,
         )
 
+    if restricted_tables:
+        hit_tables = {t.lower() for t in tables_referenced} & {t.lower() for t in restricted_tables}
+        if hit_tables:
+            return ValidationResult(
+                False,
+                f"Access restricted: You do not have permission to access table(s): {', '.join(sorted(hit_tables))}.",
+                tables_referenced,
+            )
+
     # Column whitelist, allowing for SELECT-defined aliases used later
     # (e.g. GROUP BY / ORDER BY an alias) which aren't real columns.
     valid_columns: set[str] = set()
@@ -106,6 +126,15 @@ def validate_sql(sql: str, allowed_tables: set[str]) -> ValidationResult:
 
     select_aliases = {a.alias for a in statement.find_all(exp.Alias) if a.alias}
     referenced_columns = {c.name for c in statement.find_all(exp.Column) if c.name}
+
+    if restricted_columns:
+        hit_columns = {c.lower() for c in referenced_columns} & {c.lower() for c in restricted_columns}
+        if hit_columns:
+            return ValidationResult(
+                False,
+                f"Access restricted: You do not have permission to access column(s): {', '.join(sorted(hit_columns))}.",
+                tables_referenced,
+            )
 
     unknown_columns = referenced_columns - valid_columns - select_aliases
     if unknown_columns:

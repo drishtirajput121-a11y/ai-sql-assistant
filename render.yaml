@@ -1,0 +1,30 @@
+# Render Blueprint — deploys the FastAPI backend.
+# Render dashboard -> New -> Blueprint -> pick this repo. Render will ask you for the
+# variables marked `sync: false` (they hold secrets, so they are not stored in git).
+services:
+  - type: web
+    name: ai-sql-assistant-api
+    runtime: python
+    rootDir: backend
+    plan: free
+    region: singapore          # closest Render region to India; change if you like
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: TARGET_DATABASE_URL     # Neon, read-only role (database: sample_db)
+        sync: false
+      - key: APP_DATABASE_URL        # Neon, owner role     (database: app_db)
+        sync: false
+      - key: WRITE_DATABASE_URL      # OPTIONAL: Neon, writer role. Leave empty for read-only.
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: FRONTEND_ORIGIN         # your Vercel URL, e.g. https://my-app.vercel.app
+        sync: false
+      - key: JWT_SECRET_KEY
+        generateValue: true          # Render creates a strong random secret for you
+      - key: LLM_MODEL
+        value: openai/gpt-4o-mini

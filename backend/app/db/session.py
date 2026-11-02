@@ -5,7 +5,7 @@ Two separate database connections on purpose:
    Read-write, ORM models live in db/models.py.
 
 2. `target_engine` — the database the USER is asking questions about.
-   This connection should use a READ-ONLY Postgres role (see README.md).
+   This connection should use a READ-ONLY Postgres role (see seed/02_readonly_role.sql).
    We never write through this engine — only introspect schema and run
    validated SELECT queries via sql/executor.py.
 """
@@ -16,7 +16,9 @@ from sqlalchemy.orm import sessionmaker, declarative_base
 from app.config import settings
 
 # --- App's own database ---
-app_engine = create_engine(settings.app_database_url, echo=False)
+# pool_pre_ping + pool_recycle: Neon pauses idle databases and drops idle connections,
+# so a pooled connection may be dead by the time it's reused. This reconnects transparently.
+app_engine = create_engine(settings.app_database_url, echo=False, pool_pre_ping=True, pool_recycle=300)
 AppSessionLocal = sessionmaker(bind=app_engine, autoflush=False, autocommit=False)
 Base = declarative_base()
 
@@ -38,6 +40,19 @@ def ensure_app_schema_is_current() -> None:
             conn.execute(
                 text("ALTER TABLE query_history ADD COLUMN is_deleted BOOLEAN NOT NULL DEFAULT FALSE")
             )
+    if "workspace_id" not in existing:
+        with app_engine.begin() as conn:
+            conn.execute(
+                text("ALTER TABLE query_history ADD COLUMN workspace_id TEXT")
+            )
+    if inspector.has_table("workspaces"):
+        ws_cols = {c["name"] for c in inspector.get_columns("workspaces")}
+        if "restricted_tables" not in ws_cols:
+            with app_engine.begin() as conn:
+                conn.execute(text("ALTER TABLE workspaces ADD COLUMN restricted_tables TEXT"))
+        if "restricted_columns" not in ws_cols:
+            with app_engine.begin() as conn:
+                conn.execute(text("ALTER TABLE workspaces ADD COLUMN restricted_columns TEXT"))
 
 
 def get_app_db():
@@ -50,15 +65,9 @@ def get_app_db():
 
 
 # --- Target database (read-only) ---
-# pool_pre_ping avoids using a stale connection after the DB restarts.
-target_engine = create_engine(
-    settings.target_database_url,
-    pool_pre_ping=True,
-    # Postgres-specific: every connection from this engine gets a
-    # statement timeout, as a second line of defense alongside the
-    # timeout set per-query in sql/executor.py.
-    connect_args={"options": f"-c statement_timeout={settings.query_timeout_seconds * 1000}"},
-)
+# The statement timeout is applied per query (SET LOCAL in sql/executor.py) rather than as a
+# connection option, because Neon's pooled connection string doesn't accept startup options.
+target_engine = create_engine(settings.target_database_url, pool_pre_ping=True, pool_recycle=300)
 
 
 # --- Write database (OPTIONAL, only used after the user clicks "Yes") ---
@@ -66,11 +75,7 @@ target_engine = create_engine(
 # read-only role keeps making writes physically impossible for every normal
 # query, and this one is only ever reached through routes_write.confirm.
 write_engine = (
-    create_engine(
-        settings.write_database_url,
-        pool_pre_ping=True,
-        connect_args={"options": f"-c statement_timeout={settings.query_timeout_seconds * 1000}"},
-    )
+    create_engine(settings.write_database_url, pool_pre_ping=True, pool_recycle=300)
     if settings.write_database_url
     else None
 )

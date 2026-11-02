@@ -1,3 +1,5 @@
+# LOCAL development only: Postgres (seeded) + backend.   docker compose up --build
+# Production uses Render + Neon + Vercel — see README.md.
 services:
   postgres:
     image: postgres:16
@@ -10,18 +12,15 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./backend/seed:/docker-entrypoint-initdb.d
+      - ./backend/seed:/docker-entrypoint-initdb.d   # runs 01_, 02_, 03_ on first start
 
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    build: ./backend
     restart: unless-stopped
     env_file: ./backend/.env
     environment:
       TARGET_DATABASE_URL: postgresql://readonly_user:readonly_password@postgres:5432/sample_db
-      # Opt-in: uncomment to let the assistant run INSERT/UPDATE/DELETE after the
-      # user clicks "Yes" (needs seed/03_write_role.sql — see its header).
+      # Opt-in: uncomment to let the assistant run INSERT/UPDATE/DELETE after the user clicks "Yes".
       # WRITE_DATABASE_URL: postgresql://writer_user:writer_password@postgres:5432/sample_db
     ports:
       - "8000:8000"

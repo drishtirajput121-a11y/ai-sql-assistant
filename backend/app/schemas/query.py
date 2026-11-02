@@ -5,6 +5,7 @@ from pydantic import BaseModel
 class QueryRequest(BaseModel):
     message: str
     session_id: str = "default"  # tie follow-up questions together
+    workspace_id: Optional[str] = None
 
 
 class ChartConfig(BaseModel):

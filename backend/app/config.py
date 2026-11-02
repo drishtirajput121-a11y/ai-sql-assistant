@@ -4,6 +4,7 @@ Import `settings` anywhere you need config instead of calling os.getenv
 directly — keeps every setting discoverable from a single file.
 """
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -38,10 +39,9 @@ class Settings(BaseSettings):
     max_rows_returned: int = 1000
     query_timeout_seconds: int = 10
 
-    # RAG / schema retrieval
-    schema_retrieval_top_k: int = 5  # hard cap, even if more tables clear the threshold
-    schema_retrieval_similarity_threshold: float = 0.35  # tables below this score are dropped
-    schema_retrieval_min_floor: float = 0.15  # below THIS, treat it as not a data question at all
+    # Schema retrieval (typo-tolerant name matching, see app/rag/)
+    schema_retrieval_top_k: int = 5  # max tables treated as "most relevant"
+    schema_retrieval_min_score: float = 0.35  # name-match score a table needs to count as relevant
     # Small schemas: give the model EVERY table (retrieval only decides which go first), so a
     # retrieval mistake can't hide the right table. Bigger schemas fall back to top-k retrieval.
     schema_full_context_max_tables: int = 15
@@ -49,15 +49,27 @@ class Settings(BaseSettings):
     # error and let it fix the query this many times (0 disables).
     sql_max_repair_attempts: int = 1
 
-
     # Auth (JWT). Set JWT_SECRET_KEY in .env to a long random string:
     #   python -c "import secrets; print(secrets.token_urlsafe(48))"
     jwt_secret_key: str = "dev-only-insecure-secret-change-me"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60 * 24 * 7  # 7 days
 
-    # CORS
+    # CORS: the frontend's URL. Several origins can be comma-separated,
+    # e.g. "https://my-app.vercel.app,http://localhost:5173"
     frontend_origin: str = "http://localhost:5173"
+
+    @field_validator("target_database_url", "app_database_url", "write_database_url", mode="before")
+    @classmethod
+    def _normalise_postgres_url(cls, value):
+        """Neon/Render hand out `postgres://...`; SQLAlchemy needs `postgresql://...`."""
+        if isinstance(value, str) and value.startswith("postgres://"):
+            return "postgresql://" + value[len("postgres://"):]
+        return value
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [o.strip().rstrip("/") for o in self.frontend_origin.split(",") if o.strip()]
 
 
 settings = Settings()

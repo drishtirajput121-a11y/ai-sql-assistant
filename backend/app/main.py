@@ -10,7 +10,7 @@ from app.config import settings
 from app.db.session import Base, app_engine, ensure_app_schema_is_current
 from app.db import models  # noqa: F401 — import so Base knows about the table
 from app.api import routes_query, routes_history, routes_schema, routes_explain
-from app.api import routes_settings, routes_samples, routes_rate_limit, routes_write, routes_auth
+from app.api import routes_settings, routes_samples, routes_rate_limit, routes_write, routes_auth, routes_csv, routes_workspace
 from app.auth.deps import get_current_user
 
 # Create the app's own tables (query history, settings) on startup.
@@ -23,14 +23,14 @@ log = logging.getLogger("uvicorn.error")
 
 def _warm_up() -> None:
     """Runs in the background at startup, so the server is reachable immediately but the
-    first question doesn't spend 10-40s loading the embedding model."""
+    first question doesn't also have to read the database schema."""
     start = time.perf_counter()
     try:
         from app.rag import retriever
 
         retriever.warm_up()
-        log.info("Warm-up finished in %.1fs — first question will be fast.", time.perf_counter() - start)
-    except Exception as exc:  # DB down, model not downloaded... the first request will surface it
+        log.info("Warm-up finished in %.1fs.", time.perf_counter() - start)
+    except Exception as exc:  # DB unreachable... the first request will surface it
         log.warning("Warm-up skipped (%s). The first question will do this work instead.", exc)
 
 
@@ -44,7 +44,7 @@ app = FastAPI(title="AI SQL Assistant API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.frontend_origin],
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -52,6 +52,7 @@ app.add_middleware(
 
 # Public: sign up / log in. Everything else needs a valid login token (JWT).
 app.include_router(routes_auth.router)
+app.include_router(routes_workspace.router)
 
 _protected = [Depends(get_current_user)]
 for _router in (
@@ -63,6 +64,7 @@ for _router in (
     routes_settings.router,
     routes_samples.router,
     routes_rate_limit.router,
+    routes_csv.router,
 ):
     app.include_router(_router, dependencies=_protected)
 
