@@ -14,14 +14,17 @@ That token is a NEW pending entry (kind="cascade"); confirming it deletes the
 dependent rows first and then the original row, all in one transaction.
 """
 
+import json
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db.models import QueryHistory, CsvUpload
+from app.db.models import QueryHistory, CsvUpload, User
 from app.db.session import get_app_db, app_engine
+from app.auth.deps import get_current_user
+from app.api.routes_workspace import _require_admin
 from app.schemas.query import (
     ChartConfig, ConfirmRequest, QueryDetails, QueryResponse, ValidationResult,
 )
@@ -97,7 +100,11 @@ def _offer_cascade(pending, allowed_tables: set[str]) -> dict | None:
 
 
 @router.post("/confirm")
-def confirm_write(payload: ConfirmRequest, db: Session = Depends(get_app_db)):
+def confirm_write(
+    payload: ConfirmRequest,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user),
+):
     # ---- "No" ----
     if not payload.confirm:
         pending = pending_writes.take(payload.token, payload.session_id)
@@ -115,6 +122,43 @@ def confirm_write(payload: ConfirmRequest, db: Session = Depends(get_app_db)):
             detail="This confirmation expired or was already used. Please ask again. Nothing was changed.",
         )
 
+    # Authorization is checked again at confirmation time. A role may have
+    # changed after the write proposal was created, so never trust the role
+    # observed by /api/query earlier.
+    row = _history_row(db, pending.history_id)
+    if row is None:
+        raise HTTPException(404, "The pending query history was not found. Nothing was changed.")
+
+    if row.workspace_id:
+        # Only the workspace owner/admin may confirm workspace data changes.
+        _require_admin(row.workspace_id, current_user, db)
+
+    # Validate CSV ownership/scope independently of the query's workspace ID.
+    # This prevents an admin of Workspace A from using a request associated
+    # with A to modify a personal CSV or a CSV belonging to Workspace B.
+    csv_tables = [t for t in (pending.tables or []) if t.startswith("csv_")]
+    if csv_tables:
+        uploads = db.query(CsvUpload).filter(
+            CsvUpload.table_name.in_(csv_tables)
+        ).all()
+        uploads_by_table = {upload.table_name: upload for upload in uploads}
+        for table_name in csv_tables:
+            upload = uploads_by_table.get(table_name)
+            if upload is None:
+                raise HTTPException(403, "The CSV table is not available to this request.")
+
+            if row.workspace_id:
+                if upload.workspace_id != row.workspace_id:
+                    raise HTTPException(
+                        403,
+                        "You can only modify CSV files belonging to this workspace."
+                    )
+            elif upload.workspace_id is not None or upload.user_id != current_user.id:
+                raise HTTPException(
+                    403,
+                    "You can only modify CSV files in your personal space that you uploaded."
+                )
+
     # Check if target tables are user-uploaded CSV tables stored in app_engine
     is_csv_write = any(t.startswith("csv_") for t in (pending.tables or []))
 
@@ -125,8 +169,6 @@ def confirm_write(payload: ConfirmRequest, db: Session = Depends(get_app_db)):
             detail="Write access isn't enabled on this server. Set WRITE_DATABASE_URL "
             "(see seed/03_write_role.sql) and restart the backend. Nothing was changed.",
         )
-
-    row = _history_row(db, pending.history_id)
 
     # Defense in depth: re-run the safety checks against the CURRENT schema.
     allowed_tables = set(schema_introspector.get_all_table_names())
@@ -218,20 +260,49 @@ def confirm_write(payload: ConfirmRequest, db: Session = Depends(get_app_db)):
         row.explanation = summary + " Confirmed by the user before running."
         db.commit()
 
+    # Fetch updated table data so the user can inspect the new state & download CSV
+    post_columns: list[str] = []
+    post_rows: list[dict] = []
+    if pending.tables:
+        primary_table = pending.tables[0]
+        try:
+            fetch_sql = f'SELECT * FROM "{primary_table}"'
+            post_columns, post_rows, _ = executor.execute_query(fetch_sql, max_rows=settings.max_rows_returned)
+
+            # Mask sensitive columns (e.g. password, token, or user-hidden columns)
+            sens_set = set()
+            for t in pending.tables:
+                if t.startswith("csv_"):
+                    upload = db.query(CsvUpload).filter(CsvUpload.table_name == t).first()
+                    if upload and upload.sensitive_columns:
+                        try:
+                            sens_set.update(s.lower().strip() for s in json.loads(upload.sensitive_columns))
+                        except Exception:
+                            pass
+
+            from app.api.routes_csv import _is_sensitive
+            for r in post_rows:
+                for col in post_columns:
+                    col_clean = col.split(".")[-1].lower().strip()
+                    if col_clean in sens_set or _is_sensitive(col_clean):
+                        r[col] = "*** hidden ***"
+        except Exception:
+            pass
+
     return QueryResponse(
         intro=f"Done — {affected} row{'s' if affected != 1 else ''} deleted in total."
         if breakdown
         else f"Done — {pending.statement_type} affected {affected} row{'s' if affected != 1 else ''}.",
         sql=";\n".join(statements) if breakdown else pending.sql,
         validation=ValidationResult(passed=True, message="You confirmed this change and it was executed."),
-        columns=[],
-        rows=[],
+        columns=post_columns,
+        rows=post_rows,
         chart=ChartConfig(chart_type="table"),
         explanation="",
         details=QueryDetails(
             database="PostgreSQL",
             execution_time_ms=round(elapsed_ms, 2),
-            rows_returned=0,
+            rows_returned=len(post_rows),
             query_type="Write (confirmed, with dependent rows)" if breakdown else "Write (confirmed)",
         ),
         tables_used=pending.tables,

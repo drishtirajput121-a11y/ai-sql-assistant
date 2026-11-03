@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api.routes_workspace import _get_workspace_or_404, _require_member, workspace_admin_ids
+from app.api.routes_workspace import _get_workspace_or_404, _require_member, _require_admin, workspace_admin_ids
 from app.auth.deps import get_current_user
 from app.db.models import CsvUpload, User
 from app.db.session import app_engine, get_app_db, ensure_app_schema_is_current
@@ -425,8 +425,12 @@ def update_sensitive_columns(
     upload = db.get(CsvUpload, upload_id)
     if not upload:
         raise HTTPException(404, "Upload not found.")
-    if upload.user_id != current_user.id:
-        raise HTTPException(403, "Only the owner/admin can modify column visibility.")
+    if upload.workspace_id:
+        # Shared workspace uploads can only be managed by current workspace admins.
+        _require_admin(upload.workspace_id, current_user, db)
+    elif upload.user_id != current_user.id:
+        # Personal uploads remain private to their uploader.
+        raise HTTPException(403, "Only the owner can modify column visibility.")
 
     upload.sensitive_columns = json.dumps(payload.sensitive_columns)
     db.commit()
@@ -475,8 +479,12 @@ def delete_upload(
     upload = db.get(CsvUpload, upload_id)
     if not upload:
         raise HTTPException(404, "Upload not found.")
-    if upload.user_id != current_user.id:
-        raise HTTPException(403, "Only the owner can delete this file.")
+    if upload.workspace_id:
+        # A workspace admin may manage shared uploads; analysts/viewers may not.
+        _require_admin(upload.workspace_id, current_user, db)
+    elif upload.user_id != current_user.id:
+        # Personal uploads can only be deleted by their uploader.
+        raise HTTPException(403, "Only the owner can delete this personal file.")
 
     # Drop physical table from database (never drop csv_uploads!)
     if upload.table_name and upload.table_name != "csv_uploads":

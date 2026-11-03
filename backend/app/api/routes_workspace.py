@@ -75,7 +75,8 @@ def _require_member(ws_id: str, user: User, db: Session) -> WorkspaceMember:
 def _require_admin(ws_id: str, user: User, db: Session) -> WorkspaceMember:
     m = _require_member(ws_id, user, db)
     ws = db.get(Workspace, ws_id)
-    if ws.owner_id != user.id and m.role != "admin":
+    role = (m.role or "").strip().lower()
+    if ws.owner_id != user.id and role != "admin":
         raise HTTPException(403, "Only admins can perform this action.")
     return m
 
@@ -83,11 +84,15 @@ def _require_admin(ws_id: str, user: User, db: Session) -> WorkspaceMember:
 def workspace_admin_ids(ws: Workspace, db: Session) -> set[str]:
     """Owner + everyone with the admin role. Only these people may put files in a workspace."""
     rows = (
-        db.query(WorkspaceMember.user_id)
-        .filter(WorkspaceMember.workspace_id == ws.id, WorkspaceMember.role == "admin")
+        db.query(WorkspaceMember.user_id, WorkspaceMember.role)
+        .filter(WorkspaceMember.workspace_id == ws.id)
         .all()
     )
-    return {r[0] for r in rows} | {ws.owner_id}
+    admin_ids = {
+        user_id for user_id, role in rows
+        if (role or "").strip().lower() == "admin"
+    }
+    return admin_ids | {ws.owner_id}
 
 
 def _member_out(m: WorkspaceMember, db: Session) -> dict:
