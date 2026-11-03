@@ -89,7 +89,8 @@ def run_query(
         )
 
     # ── Workspace & Role permission checks ──
-    user_role = "analyst"
+    # If no workspace_id is provided, the user is in their personal workspace where they are owner/admin.
+    user_role = "admin" if not payload.workspace_id else "analyst"
     restricted_tables = None
     restricted_columns = None
     if payload.workspace_id:
@@ -147,10 +148,20 @@ def run_query(
         )
 
     # 1b. Does the user want to CHANGE data (INSERT/UPDATE/DELETE)? Those never
-    #     run here. They're validated, stored server-side, and sent back with a
+    #     run directly here. They're validated, stored server-side, and sent back with a
     #     confirmation request — see routes_write.py for what "Yes" does.
     if write_validator.classify_sql(generation.sql) == "write":
-        if user_role == "analyst":
+        # Check if this write is targeting tables that the current user owns (e.g. personal CSV)
+        is_my_csv = False
+        if any(t.startswith("csv_") for t in generation.tables_used):
+            my_tables = {
+                u.table_name
+                for u in db.query(CsvUpload).filter(CsvUpload.user_id == user.id).all()
+            }
+            if any(t in my_tables for t in generation.tables_used):
+                is_my_csv = True
+
+        if user_role == "analyst" and not is_my_csv:
             return QueryResponse(
                 intro="Write operation blocked by workspace permissions.",
                 sql=generation.sql,
@@ -403,6 +414,9 @@ def _propose_write(question: str, session_id: str, generation, db: Session, work
         history_id=row.id,
     )
 
+    is_csv_target = any(t.startswith("csv_") for t in check.tables)
+    write_enabled = is_csv_target or (settings.write_database_url is not None and settings.write_database_url != "")
+
     return QueryResponse(
         intro=f"This request would change data in your database ({check.statement_type}). I haven't run anything yet.",
         sql=generation.sql,
@@ -422,7 +436,7 @@ def _propose_write(question: str, session_id: str, generation, db: Session, work
             tables=check.tables,
             estimated_rows=estimated,
             affects_all_rows=check.affects_all_rows,
-            write_enabled=settings.write_database_url is not None and settings.write_database_url != "",
+            write_enabled=write_enabled,
             expires_in_seconds=settings.write_confirmation_ttl_seconds,
         ),
     )

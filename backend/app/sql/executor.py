@@ -1,5 +1,5 @@
 """
-Only ever called with SQL that has already passed sql/validator.py.
+Only ever called with SQL that has already passed sql/validator.py or write_validator.py.
 Still applies its own defense-in-depth on top of that:
 - Explicitly marks the transaction READ ONLY at the Postgres level,
   so even a validator bug can't result in a write actually landing
@@ -18,8 +18,14 @@ from app.config import settings
 
 
 def _set_timeout(conn) -> None:
-    """Applies to the current transaction only, so it also works behind Neon's pooler."""
-    conn.execute(text(f"SET LOCAL statement_timeout = {int(settings.query_timeout_seconds * 1000)}"))
+    """Applies to the current transaction only, so it also works behind Neon's pooler.
+    Only runs on PostgreSQL connections (ignored on SQLite).
+    """
+    try:
+        if "postgres" in conn.engine.dialect.name.lower():
+            conn.execute(text(f"SET LOCAL statement_timeout = {int(settings.query_timeout_seconds * 1000)}"))
+    except Exception:
+        pass
 
 
 def _ensure_limit(sql: str, max_rows: int | None = None) -> str:
@@ -53,11 +59,12 @@ def execute_query(sql: str, max_rows: int | None = None) -> tuple[list[str], lis
     parsed = sqlglot.parse_one(safe_sql, read="postgres")
     tables_in_query = {t.name.lower() for t in parsed.find_all(exp.Table)}
 
-    # If any table is a user-uploaded CSV table stored in app_engine (SQLite):
+    # If any table is a user-uploaded CSV table stored in app_engine:
     if any(t.startswith("csv_") for t in tables_in_query):
-        sqlite_sql = parsed.sql(dialect="sqlite")
+        dialect = "sqlite" if "sqlite" in str(app_engine.url).lower() else "postgres"
+        target_sql = parsed.sql(dialect=dialect)
         with app_engine.connect() as conn:
-            result = conn.execute(text(sqlite_sql))
+            result = conn.execute(text(target_sql))
             columns = list(result.keys())
             rows = [dict(zip(columns, row)) for row in result.fetchall()]
         elapsed_ms = (time.perf_counter() - start) * 1000
@@ -88,10 +95,23 @@ def execute_write(sql: str) -> tuple[int, float]:
     transaction: if Postgres rejects any part (foreign-key violation, timeout,
     missing privilege...) nothing is changed.
     """
+    start = time.perf_counter()
+    parsed = sqlglot.parse_one(sql, read="postgres")
+    tables_in_query = {t.name.lower() for t in parsed.find_all(exp.Table)}
+
+    # If writing to a user-uploaded CSV table stored in app_engine:
+    if any(t.startswith("csv_") for t in tables_in_query):
+        dialect = "sqlite" if "sqlite" in str(app_engine.url).lower() else "postgres"
+        target_sql = parsed.sql(dialect=dialect)
+        with app_engine.begin() as conn:
+            _set_timeout(conn)
+            result = conn.execute(text(target_sql))
+            affected = max(result.rowcount, 0)
+        return affected, (time.perf_counter() - start) * 1000
+
     if write_engine is None:
         raise WriteDisabledError("Write access is not configured on this server.")
 
-    start = time.perf_counter()
     with write_engine.connect() as conn:
         with conn.begin():  # commits on success, rolls back on any exception
             _set_timeout(conn)
@@ -104,14 +124,27 @@ def execute_write_many(statements: list[str]) -> tuple[list[int], float]:
     """Runs several already-validated, user-confirmed statements in order inside
     ONE transaction (used for "delete it and everything that depends on it").
     All succeed together or none do. Returns ([rows_affected per statement], ms)."""
+    start = time.perf_counter()
+    counts: list[int] = []
+
+    parsed_first = sqlglot.parse_one(statements[0], read="postgres")
+    tables_first = {t.name.lower() for t in parsed_first.find_all(exp.Table)}
+
+    if any(t.startswith("csv_") for t in tables_first):
+        dialect = "sqlite" if "sqlite" in str(app_engine.url).lower() else "postgres"
+        with app_engine.begin() as conn:
+            _set_timeout(conn)
+            for s in statements:
+                target_sql = sqlglot.parse_one(s, read="postgres").sql(dialect=dialect)
+                counts.append(max(conn.execute(text(target_sql)).rowcount, 0))
+        return counts, (time.perf_counter() - start) * 1000
+
     if write_engine is None:
         raise WriteDisabledError("Write access is not configured on this server.")
 
-    start = time.perf_counter()
-    counts: list[int] = []
     with write_engine.connect() as conn:
         with conn.begin():
             _set_timeout(conn)
-            for sql in statements:
-                counts.append(max(conn.execute(text(sql)).rowcount, 0))
+            for s in statements:
+                counts.append(max(conn.execute(text(s)).rowcount, 0))
     return counts, (time.perf_counter() - start) * 1000

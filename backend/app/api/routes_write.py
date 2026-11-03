@@ -15,12 +15,13 @@ dependent rows first and then the original row, all in one transaction.
 """
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db.models import QueryHistory
-from app.db.session import get_app_db
+from app.db.models import QueryHistory, CsvUpload
+from app.db.session import get_app_db, app_engine
 from app.schemas.query import (
     ChartConfig, ConfirmRequest, QueryDetails, QueryResponse, ValidationResult,
 )
@@ -107,19 +108,22 @@ def confirm_write(payload: ConfirmRequest, db: Session = Depends(get_app_db)):
                 db.commit()
         return {"status": "cancelled"}
 
-    # ---- "Yes": make sure writing is even possible BEFORE consuming the token ----
-    if not settings.write_database_url:
-        raise HTTPException(
-            status_code=409,
-            detail="Write access isn't enabled on this server. Set WRITE_DATABASE_URL "
-            "(see seed/03_write_role.sql) and restart the backend. Nothing was changed.",
-        )
-
     pending = pending_writes.take(payload.token, payload.session_id)
     if pending is None:
         raise HTTPException(
             status_code=410,
             detail="This confirmation expired or was already used. Please ask again. Nothing was changed.",
+        )
+
+    # Check if target tables are user-uploaded CSV tables stored in app_engine
+    is_csv_write = any(t.startswith("csv_") for t in (pending.tables or []))
+
+    # ---- "Yes": make sure writing is even possible BEFORE consuming the token ----
+    if not is_csv_write and not settings.write_database_url:
+        raise HTTPException(
+            status_code=409,
+            detail="Write access isn't enabled on this server. Set WRITE_DATABASE_URL "
+            "(see seed/03_write_role.sql) and restart the backend. Nothing was changed.",
         )
 
     row = _history_row(db, pending.history_id)
@@ -180,6 +184,24 @@ def confirm_write(payload: ConfirmRequest, db: Session = Depends(get_app_db)):
             status_code=400,
             detail=f"The database rejected the statement. Nothing was changed. Details: {msg}",
         )
+
+    # If writing to a CSV table, update CsvUpload.row_count in the database
+    if is_csv_write:
+        for t in pending.tables:
+            if t.startswith("csv_"):
+                upload = db.query(CsvUpload).filter(CsvUpload.table_name == t).first()
+                if upload:
+                    try:
+                        with app_engine.connect() as conn:
+                            res = conn.execute(text(f'SELECT COUNT(*) FROM "{t}"')).scalar()
+                            upload.row_count = int(res) if res is not None else 0
+                            db.commit()
+                    except Exception:
+                        pass
+        try:
+            schema_introspector.refresh_schema_cache()
+        except Exception:
+            pass
 
     # ---- success: update the history row that was logged as "not run" ----
     summary = f"{pending.statement_type} on {', '.join(pending.tables)} — {affected} row(s) affected."
