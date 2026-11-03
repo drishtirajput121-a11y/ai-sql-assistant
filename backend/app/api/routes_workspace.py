@@ -80,6 +80,16 @@ def _require_admin(ws_id: str, user: User, db: Session) -> WorkspaceMember:
     return m
 
 
+def workspace_admin_ids(ws: Workspace, db: Session) -> set[str]:
+    """Owner + everyone with the admin role. Only these people may put files in a workspace."""
+    rows = (
+        db.query(WorkspaceMember.user_id)
+        .filter(WorkspaceMember.workspace_id == ws.id, WorkspaceMember.role == "admin")
+        .all()
+    )
+    return {r[0] for r in rows} | {ws.owner_id}
+
+
 def _member_out(m: WorkspaceMember, db: Session) -> dict:
     user = db.get(User, m.user_id)
     return {

@@ -2,7 +2,7 @@
 CSV Upload & Processing API
 
 POST /api/csv/upload   — upload a CSV file; returns analysis + table_name
-GET  /api/csv/uploads  — list user's CSV uploads
+GET  /api/csv/uploads  — list my CSV uploads (or every file in a workspace I belong to: ?workspace_id=)
 """
 
 import json
@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.api.routes_workspace import _get_workspace_or_404, _require_member, workspace_admin_ids
 from app.auth.deps import get_current_user
 from app.db.models import CsvUpload, User
 from app.db.session import app_engine, get_app_db, ensure_app_schema_is_current
@@ -138,6 +139,13 @@ async def upload_csv(
     if not file.filename.endswith(".csv"):
         raise HTTPException(400, "Only CSV files are accepted.")
 
+    if workspace_id:
+        # Only workspace admins may put a file in a workspace; everyone else just sees its schema.
+        _require_member(workspace_id, current_user, db)  # 404 / 403 for non-members
+        ws = _get_workspace_or_404(workspace_id, db)
+        if current_user.id not in workspace_admin_ids(ws, db):
+            raise HTTPException(403, "Only workspace admins can upload CSV files to a workspace.")
+
     content_bytes = await file.read()
     if len(content_bytes) > 10 * 1024 * 1024:  # 10 MB limit
         raise HTTPException(413, "File too large. Maximum size is 10 MB.")
@@ -224,10 +232,16 @@ async def upload_csv(
     # Ensure app schema tables exist (like csv_uploads) before querying/inserting
     ensure_app_schema_is_current()
 
-    # Clean up past uploaded files and their tables so the system keeps only the latest file
+    # Replace this user's previous file IN THE SAME PLACE (their personal file, or their file in
+    # this workspace). Other people's files — including ones shared in a workspace — are never
+    # touched, and neither is any table that doesn't belong to one of those uploads.
     try:
-        past_uploads = db.query(CsvUpload).filter(CsvUpload.user_id == current_user.id).all()
-        for past in past_uploads:
+        previous = db.query(CsvUpload).filter(CsvUpload.user_id == current_user.id)
+        if workspace_id:
+            previous = previous.filter(CsvUpload.workspace_id == workspace_id)
+        else:
+            previous = previous.filter(CsvUpload.workspace_id.is_(None))
+        for past in previous.all():
             if past.table_name and past.table_name != "csv_uploads":
                 try:
                     with app_engine.begin() as conn:
@@ -236,17 +250,8 @@ async def upload_csv(
                     pass
             db.delete(past)
         db.commit()
-
-        # Clean up any lingering orphaned csv data tables in app_engine (NEVER drop csv_uploads!)
-        from sqlalchemy import inspect as sa_inspect
-        app_insp = sa_inspect(app_engine)
-        lingering = [tbl for tbl in app_insp.get_table_names() if tbl.startswith("csv_") and tbl != "csv_uploads"]
-        if lingering:
-            with app_engine.begin() as conn:
-                for tbl in lingering:
-                    conn.execute(text(f'DROP TABLE IF EXISTS "{tbl}"'))
     except Exception:
-        pass
+        db.rollback()
 
     # Actually store the cleaned data into the system database
     _create_and_populate_table(table_name, column_info, rows_to_store)
@@ -334,22 +339,31 @@ def update_sensitive_columns(
 
 @router.get("/uploads")
 def list_uploads(
+    workspace_id: Optional[str] = None,
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
-    uploads = (
-        db.query(CsvUpload)
-        .filter(CsvUpload.user_id == current_user.id)
-        .order_by(CsvUpload.created_at.desc())
-        .limit(50)
-        .all()
-    )
+    if workspace_id:
+        _require_member(workspace_id, current_user, db)  # any member may see the shared files
+        admins = workspace_admin_ids(_get_workspace_or_404(workspace_id, db), db)
+        query = db.query(CsvUpload).filter(
+            CsvUpload.workspace_id == workspace_id, CsvUpload.user_id.in_(admins)
+        )
+    else:
+        query = db.query(CsvUpload).filter(CsvUpload.user_id == current_user.id)
+    uploads = query.order_by(CsvUpload.created_at.desc()).limit(50).all()
+
+    uploader_ids = {u.user_id for u in uploads}
+    names = {u.id: u.name for u in db.query(User).filter(User.id.in_(uploader_ids)).all()} if uploader_ids else {}
     return [
         {
             "id": u.id,
             "filename": u.filename,
             "table_name": u.table_name,
             "row_count": u.row_count,
+            "workspace_id": u.workspace_id,
+            "uploaded_by": names.get(u.user_id, "Unknown"),
+            "is_mine": u.user_id == current_user.id,
             "created_at": u.created_at.isoformat(),
         }
         for u in uploads

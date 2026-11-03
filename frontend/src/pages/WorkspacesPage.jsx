@@ -1,10 +1,12 @@
 import { useState, useEffect, useCallback } from "react";
-import { Users, Plus, Share2, Trash2, ChevronRight, History, Database, Shield, Lock, Check } from "lucide-react";
-import { fetchWorkspaces, deleteWorkspace, fetchWorkspaceMembers, fetchWorkspaceHistory, updateWorkspace } from "../services/api";
+import { useNavigate } from "react-router-dom";
+import { Users, Plus, Share2, Trash2, ChevronRight, History, Database, Shield, Lock, Check, FileSpreadsheet, Upload, Key } from "lucide-react";
+import { fetchWorkspaces, deleteWorkspace, fetchWorkspaceMembers, fetchWorkspaceHistory, updateWorkspace, fetchSchema } from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import CreateWorkspaceModal from "../components/Workspace/CreateWorkspaceModal";
 import ShareWorkspaceModal from "../components/Workspace/ShareWorkspaceModal";
 import MemberList from "../components/Workspace/MemberList";
+import CsvUploadModal from "../components/Csv/CsvUploadModal";
 
 const ROLE_COLORS = {
   admin: "bg-purple-100 text-purple-700",
@@ -12,8 +14,16 @@ const ROLE_COLORS = {
   viewer: "bg-slate-100 text-slate-600",
 };
 
+const TABS = [
+  { id: "files", label: "Files & schema" },
+  { id: "members", label: "Members" },
+  { id: "history", label: "History" },
+  { id: "permissions", label: "Permissions" },
+];
+
 export default function WorkspacesPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [workspaces, setWorkspaces] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
@@ -25,6 +35,8 @@ export default function WorkspacesPage() {
   const [permissionsForm, setPermissionsForm] = useState({});
   const [savingPerms, setSavingPerms] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(null);
+  const [schemas, setSchemas] = useState({});      // workspaceId -> schema response (or {error})
+  const [uploadTarget, setUploadTarget] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -40,13 +52,24 @@ export default function WorkspacesPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  // Shared files + their schema, visible to every member of the workspace.
+  const loadSchema = useCallback(async (wsId) => {
+    try {
+      const data = await fetchSchema(wsId);
+      setSchemas((prev) => ({ ...prev, [wsId]: data }));
+    } catch (e) {
+      setSchemas((prev) => ({ ...prev, [wsId]: { error: e.message || "Could not load shared files.", tables: [] } }));
+    }
+  }, []);
+
   const handleExpand = async (ws) => {
     if (expandedId === ws.id) {
       setExpandedId(null);
       return;
     }
     setExpandedId(ws.id);
-    setActiveTab((prev) => ({ ...prev, [ws.id]: prev[ws.id] || "members" }));
+    setActiveTab((prev) => ({ ...prev, [ws.id]: prev[ws.id] || "files" }));
+    if (!schemas[ws.id]) loadSchema(ws.id);
     setPermissionsForm((prev) => ({
       ...prev,
       [ws.id]: {
@@ -54,14 +77,7 @@ export default function WorkspacesPage() {
         restricted_columns: ws.restricted_columns || "",
       },
     }));
-    if (!members[ws.id]) {
-      try {
-        const m = await fetchWorkspaceMembers(ws.id);
-        setMembers((prev) => ({ ...prev, [ws.id]: m }));
-      } catch (e) {
-        console.error(e);
-      }
-    }
+    if (!members[ws.id]) refreshMembers(ws.id);
   };
 
   const handleSavePermissions = async (wsId) => {
@@ -84,6 +100,7 @@ export default function WorkspacesPage() {
 
   const handleTabChange = async (wsId, tab) => {
     setActiveTab((prev) => ({ ...prev, [wsId]: tab }));
+    if (tab === "files" && !schemas[wsId]) loadSchema(wsId);
     if (tab === "history" && !history[wsId]) {
       try {
         const h = await fetchWorkspaceHistory(wsId);
@@ -195,27 +212,105 @@ export default function WorkspacesPage() {
                 <div className="border-t border-slate-100 px-4 pb-4">
                   {/* Tabs */}
                   <div className="mb-4 flex gap-1 border-b border-slate-100 pt-3">
-                    {["members", "history", "permissions"].map((tab) => (
+                    {TABS.map(({ id: tab, label }) => (
                       <button
                         key={tab}
                         onClick={() => handleTabChange(ws.id, tab)}
-                        className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium capitalize rounded-t-lg transition-colors ${
+                        className={`flex items-center gap-1.5 rounded-t-lg px-3 py-2 text-xs font-medium transition-colors ${
                           activeTab[ws.id] === tab
                             ? "border-b-2 border-brand-500 text-brand-600"
                             : "text-slate-500 hover:text-slate-700"
                         }`}
                       >
-                        {tab === "members" ? (
+                        {tab === "files" ? (
+                          <FileSpreadsheet size={13} />
+                        ) : tab === "members" ? (
                           <Users size={13} />
                         ) : tab === "history" ? (
                           <History size={13} />
                         ) : (
                           <Lock size={13} />
                         )}
-                        {tab}
+                        {label}
                       </button>
                     ))}
                   </div>
+
+                  {activeTab[ws.id] === "files" && (
+                    <div>
+                      {!schemas[ws.id] ? (
+                        <p className="py-4 text-center text-sm text-slate-400">Loading shared files…</p>
+                      ) : schemas[ws.id].error ? (
+                        <p className="py-4 text-center text-sm text-red-600">{schemas[ws.id].error}</p>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {schemas[ws.id].tables.length === 0 ? (
+                            <div className="py-6 text-center text-slate-400">
+                              <FileSpreadsheet size={24} className="mx-auto mb-1 text-slate-300" />
+                              <p className="text-xs">
+                                {ws.role === "admin"
+                                  ? "No file uploaded yet. Upload a CSV so everyone here can see its schema."
+                                  : "The workspace admin hasn't uploaded a file yet."}
+                              </p>
+                            </div>
+                          ) : (
+                            schemas[ws.id].tables.map((t) => (
+                              <div key={t.upload_id} className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs shadow-sm">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    <FileSpreadsheet size={15} className="shrink-0 text-emerald-600" />
+                                    <p className="truncate font-semibold text-slate-800">{t.filename}</p>
+                                  </div>
+                                  <span className="shrink-0 text-[11px] text-slate-400">
+                                    {t.row_count ?? "?"} rows · {t.columns.length} columns
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 text-[11px] text-slate-400">
+                                  Uploaded by {t.is_mine ? "you" : t.uploaded_by} (admin)
+                                  {t.uploaded_at && ` · ${new Date(t.uploaded_at).toLocaleDateString()}`}
+                                </p>
+                                <div className="mt-2 flex flex-wrap gap-1.5">
+                                  {t.columns.map((c) => (
+                                    <span
+                                      key={c.name}
+                                      className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700"
+                                    >
+                                      {c.is_primary_key && <Key size={10} className="text-amber-600" />}
+                                      {c.name}
+                                      <span className="text-slate-400">{c.type}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            ))
+                          )}
+                          {schemas[ws.id].hidden_tables > 0 && (
+                            <p className="text-[11px] italic text-slate-400">
+                              🔒 {schemas[ws.id].hidden_tables} file{schemas[ws.id].hidden_tables === 1 ? "" : "s"} hidden by this workspace's restrictions.
+                            </p>
+                          )}
+                          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                            {ws.role === "admin" && (
+                              <button
+                                onClick={() => setUploadTarget(ws)}
+                                className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                              >
+                                <Upload size={13} /> Upload CSV
+                              </button>
+                            )}
+                            {schemas[ws.id].tables.length > 0 && (
+                              <button
+                                onClick={() => navigate(`/database-schema?workspace=${ws.id}`)}
+                                className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+                              >
+                                <Database size={13} /> Open full schema
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {activeTab[ws.id] === "members" && (
                     members[ws.id] ? (
@@ -387,6 +482,17 @@ export default function WorkspacesPage() {
           onCreated={(ws) => {
             setShowCreate(false);
             load();
+          }}
+        />
+      )}
+
+      {uploadTarget && (
+        <CsvUploadModal
+          workspaceId={uploadTarget.id}
+          onClose={() => setUploadTarget(null)}
+          onSuccess={() => {
+            loadSchema(uploadTarget.id);
+            setUploadTarget(null);
           }}
         />
       )}

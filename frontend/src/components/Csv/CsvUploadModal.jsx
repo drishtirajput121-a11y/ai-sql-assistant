@@ -24,14 +24,14 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
   const loadStored = useCallback(async () => {
     setLoadingStored(true);
     try {
-      const data = await fetchCsvUploads();
+      const data = await fetchCsvUploads(workspaceId);
       setStoredFiles(data);
     } catch (err) {
       console.error(err);
     } finally {
       setLoadingStored(false);
     }
-  }, []);
+  }, [workspaceId]);
 
   useEffect(() => {
     loadStored();
@@ -189,6 +189,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                         </div>
                         <p className="text-xs text-slate-400 mt-0.5">
                           {f.row_count} rows stored · Uploaded {new Date(f.created_at).toLocaleDateString()}
+                          {workspaceId && f.uploaded_by && ` · by ${f.is_mine ? "you" : f.uploaded_by}`}
                         </p>
                       </div>
                     </div>
@@ -200,14 +201,16 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                       >
                         <Sparkles size={13} /> Query in Chat
                       </button>
-                      <button
-                        onClick={() => handleDeleteFile(f.id)}
-                        disabled={deletingId === f.id}
-                        title="Delete from system"
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-500 disabled:opacity-50"
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                      {f.is_mine !== false && (
+                        <button
+                          onClick={() => handleDeleteFile(f.id)}
+                          disabled={deletingId === f.id}
+                          title="Delete from system"
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-500 disabled:opacity-50"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}

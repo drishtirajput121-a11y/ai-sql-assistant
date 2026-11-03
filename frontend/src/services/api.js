@@ -231,11 +231,12 @@ export function fetchRateLimit(session_id = "default") {
 export async function uploadCsv(file, workspaceId = null, removeNulls = true, removeDuplicates = true) {
   const formData = new FormData();
   formData.append("file", file);
-  if (workspaceId) formData.append("workspace_id", workspaceId);
+  // The backend reads workspace_id from the query string (not the form body).
   const params = new URLSearchParams({
     remove_nulls: String(removeNulls),
     remove_duplicates: String(removeDuplicates),
   });
+  if (workspaceId) params.set("workspace_id", workspaceId);
   const res = await fetch(`${API_BASE}/api/csv/upload?${params}`, {
     method: "POST",
     headers: _headers(), // no Content-Type so browser sets multipart boundary
@@ -244,8 +245,9 @@ export async function uploadCsv(file, workspaceId = null, removeNulls = true, re
   return _json(res);
 }
 
-export function fetchCsvUploads() {
-  return _get("/api/csv/uploads");
+// No workspaceId -> my own files. With one -> every file shared in that workspace.
+export function fetchCsvUploads(workspaceId = null) {
+  return _get(workspaceId ? `/api/csv/uploads?workspace_id=${encodeURIComponent(workspaceId)}` : "/api/csv/uploads");
 }
 
 export function deleteCsvUpload(uploadId) {
