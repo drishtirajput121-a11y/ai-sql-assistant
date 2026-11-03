@@ -12,7 +12,7 @@ alter the target database's structure.
 from dataclasses import dataclass, field
 from sqlalchemy import inspect
 
-from app.db.session import target_engine
+from app.db.session import target_engine, app_engine
 
 
 @dataclass
@@ -43,11 +43,44 @@ _schema_cache: dict[str, TableInfo] | None = None
 
 
 def get_schema(force_refresh: bool = False) -> dict[str, TableInfo]:
-    """Returns {table_name: TableInfo}, from cache unless force_refresh."""
+    """Returns {table_name: TableInfo}, from cache unless force_refresh.
+    When a CSV file is uploaded, returns schema ONLY for that uploaded file,
+    excluding past files and target database tables.
+    """
     global _schema_cache
     if _schema_cache is not None and not force_refresh:
         return _schema_cache
 
+    # 1. Check if there is an active uploaded CSV file in the system
+    try:
+        from app.db.session import AppSessionLocal
+        from app.db.models import CsvUpload
+        with AppSessionLocal() as s:
+            active_upload = s.query(CsvUpload).order_by(CsvUpload.created_at.desc()).first()
+            if active_upload:
+                app_inspector = inspect(app_engine)
+                if active_upload.table_name in app_inspector.get_table_names():
+                    csv_columns = [
+                        ColumnInfo(
+                            name=col["name"],
+                            type=str(col["type"]),
+                            is_primary_key=False,
+                            is_foreign_key=False,
+                        )
+                        for col in app_inspector.get_columns(active_upload.table_name)
+                    ]
+                    schema = {
+                        active_upload.table_name: TableInfo(
+                            name=active_upload.table_name,
+                            columns=csv_columns,
+                        )
+                    }
+                    _schema_cache = schema
+                    return schema
+    except Exception:
+        pass
+
+    # 2. Otherwise fall back to target_engine tables
     inspector = inspect(target_engine)
     schema: dict[str, TableInfo] = {}
 

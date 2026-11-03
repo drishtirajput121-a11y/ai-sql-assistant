@@ -115,7 +115,9 @@ export default function HomePage() {
         <CsvUploadModal
           onClose={() => setShowCsvUpload(false)}
           onSuccess={(result) => {
-            console.log("CSV Uploaded successfully:", result);
+            setShowCsvUpload(false);
+            // Auto-navigate to View Schema so the user immediately sees their file's schema
+            navigate("/database-schema");
           }}
         />
       )}

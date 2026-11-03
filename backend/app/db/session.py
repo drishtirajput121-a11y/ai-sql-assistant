@@ -28,12 +28,76 @@ def ensure_app_schema_is_current() -> None:
 
     `Base.metadata.create_all()` creates missing TABLES but never adds new
     COLUMNS to tables that already exist. If you already have an app_data.db
-    from before the `is_deleted` column was introduced, add it here instead of
-    forcing you to delete your history. (Use Alembic once this grows.)
+    from before new columns/tables were introduced, this function adds them
+    so you don't have to delete your history. (Use Alembic once this grows.)
     """
     inspector = inspect(app_engine)
+
+    # ── csv_uploads: created by the CSV feature; may not exist on older DBs ──
+    # We create it here before create_all() so that the table definitely exists
+    # by the time the upload route tries to INSERT into it.
+    if not inspector.has_table("csv_uploads"):
+        with app_engine.begin() as conn:
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS csv_uploads (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    workspace_id TEXT,
+                    filename TEXT NOT NULL,
+                    table_name TEXT NOT NULL,
+                    row_count INTEGER,
+                    column_info TEXT,
+                    sensitive_columns TEXT,
+                    created_at DATETIME
+                )
+            """))
+
+    # ── workspace tables: also may not exist on older DBs ──
+    if not inspector.has_table("workspaces"):
+        with app_engine.begin() as conn:
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS workspaces (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    description TEXT,
+                    owner_id TEXT NOT NULL,
+                    restricted_tables TEXT,
+                    restricted_columns TEXT,
+                    created_at DATETIME
+                )
+            """))
+
+    if not inspector.has_table("workspace_members"):
+        with app_engine.begin() as conn:
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS workspace_members (
+                    id TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'analyst',
+                    joined_at DATETIME
+                )
+            """))
+
+    if not inspector.has_table("workspace_invites"):
+        with app_engine.begin() as conn:
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS workspace_invites (
+                    id TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    token TEXT NOT NULL UNIQUE,
+                    created_by TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'analyst',
+                    expires_at DATETIME,
+                    used_by TEXT,
+                    created_at DATETIME
+                )
+            """))
+
+    # ── query_history column migrations ──
     if not inspector.has_table("query_history"):
         return  # fresh DB — create_all() will build it with every column
+
     existing = {c["name"] for c in inspector.get_columns("query_history")}
     if "is_deleted" not in existing:
         with app_engine.begin() as conn:
@@ -45,6 +109,8 @@ def ensure_app_schema_is_current() -> None:
             conn.execute(
                 text("ALTER TABLE query_history ADD COLUMN workspace_id TEXT")
             )
+
+    # ── workspaces column migrations (for DBs that already had the table) ──
     if inspector.has_table("workspaces"):
         ws_cols = {c["name"] for c in inspector.get_columns("workspaces")}
         if "restricted_tables" not in ws_cols:

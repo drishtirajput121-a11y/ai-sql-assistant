@@ -12,11 +12,14 @@ from io import StringIO
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from pydantic import BaseModel
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.auth.deps import get_current_user
 from app.db.models import CsvUpload, User
-from app.db.session import get_app_db
+from app.db.session import app_engine, get_app_db, ensure_app_schema_is_current
+from app.sql.schema_introspector import refresh_schema_cache
 
 router = APIRouter(prefix="/api/csv", tags=["csv"])
 
@@ -59,15 +62,76 @@ def _detect_type(values: list) -> str:
 
 def _sanitize_table_name(filename: str, user_id: str) -> str:
     base = re.sub(r"[^a-zA-Z0-9]", "_", filename.rsplit(".", 1)[0])
-    base = re.sub(r"_+", "_", base).strip("_").lower()[:40]
+    base = re.sub(r"_+", "_", base).strip("_").lower()[:32]
     short_id = str(uuid.uuid4()).replace("-", "")[:8]
     return f"csv_{base}_{short_id}"
+
+
+def _create_and_populate_table(table_name: str, column_info: list[dict], rows: list[dict]) -> None:
+    col_defs = []
+    col_names = [col["name"] for col in column_info]
+    safe_col_names = [re.sub(r"[^a-zA-Z0-9_]", "_", c).strip("_") or f"col_{i}" for i, c in enumerate(col_names)]
+
+    for safe_c, col in zip(safe_col_names, column_info):
+        dtype = col["detected_type"]
+        sql_type = "TEXT"
+        if dtype == "integer":
+            sql_type = "INTEGER"
+        elif dtype == "real":
+            sql_type = "REAL"
+        elif dtype == "boolean":
+            sql_type = "INTEGER"
+        col_defs.append(f'"{safe_c}" {sql_type}')
+
+    create_sql = f'CREATE TABLE IF NOT EXISTS "{table_name}" ({", ".join(col_defs)})'
+
+    with app_engine.begin() as conn:
+        conn.execute(text(f'DROP TABLE IF EXISTS "{table_name}"'))
+        conn.execute(text(create_sql))
+
+        if rows:
+            cols_clause = ", ".join(f'"{c}"' for c in safe_col_names)
+            placeholders = ", ".join(f":{c}" for c in safe_col_names)
+            insert_sql = f'INSERT INTO "{table_name}" ({cols_clause}) VALUES ({placeholders})'
+
+            insert_data = []
+            for r in rows:
+                row_dict = {}
+                for orig_col, safe_c, c_info in zip(col_names, safe_col_names, column_info):
+                    val = r.get(orig_col)
+                    dtype = c_info["detected_type"]
+                    if val is None or str(val).strip() == "":
+                        row_dict[safe_c] = None
+                    elif dtype == "integer":
+                        try:
+                            row_dict[safe_c] = int(val)
+                        except (ValueError, TypeError):
+                            row_dict[safe_c] = None
+                    elif dtype == "real":
+                        try:
+                            row_dict[safe_c] = float(val)
+                        except (ValueError, TypeError):
+                            row_dict[safe_c] = None
+                    elif dtype == "boolean":
+                        row_dict[safe_c] = 1 if str(val).lower() in ("true", "1", "yes") else 0
+                    else:
+                        row_dict[safe_c] = str(val)
+                insert_data.append(row_dict)
+
+            conn.execute(text(insert_sql), insert_data)
+
+    try:
+        refresh_schema_cache()
+    except Exception:
+        pass
 
 
 @router.post("/upload")
 async def upload_csv(
     file: UploadFile = File(...),
     workspace_id: Optional[str] = None,
+    remove_nulls: bool = True,
+    remove_duplicates: bool = True,
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -106,7 +170,7 @@ async def upload_csv(
 
     for col in columns:
         vals = col_data[col]
-        non_empty = [v for v in vals if v is not None and v != ""]
+        non_empty = [v for v in vals if v is not None and str(v).strip() != ""]
         null_count = len(vals) - len(non_empty)
         null_pct = round(null_count / len(vals) * 100, 1) if vals else 0
 
@@ -124,23 +188,75 @@ async def upload_csv(
         }
         column_info.append(col_info)
 
-    # Duplicate detection (across all columns)
+    # 1. Duplicate detection & removal
     seen = set()
+    unique_rows = []
     duplicate_count = 0
     for row in rows:
         key = tuple(row.get(c, "") for c in columns)
         if key in seen:
             duplicate_count += 1
-        seen.add(key)
+            if not remove_duplicates:
+                unique_rows.append(row)
+        else:
+            seen.add(key)
+            unique_rows.append(row)
+
+    # 2. NULL rows removal: drop any row where any column value is missing/empty
+    cleaned_rows = []
+    null_rows_removed = 0
+    for row in unique_rows:
+        has_null = any(row.get(c) is None or str(row.get(c)).strip() == "" for c in columns)
+        if has_null:
+            null_rows_removed += 1
+            if not remove_nulls:
+                cleaned_rows.append(row)
+        else:
+            cleaned_rows.append(row)
+
+    # Fallback: if remove_nulls drops all rows, keep unique rows so the table is not empty
+    rows_to_store = cleaned_rows if (cleaned_rows or not remove_nulls) else unique_rows
+    if not cleaned_rows and remove_nulls:
+        null_rows_removed = 0
 
     table_name = _sanitize_table_name(file.filename, current_user.id)
+
+    # Ensure app schema tables exist (like csv_uploads) before querying/inserting
+    ensure_app_schema_is_current()
+
+    # Clean up past uploaded files and their tables so the system keeps only the latest file
+    try:
+        past_uploads = db.query(CsvUpload).filter(CsvUpload.user_id == current_user.id).all()
+        for past in past_uploads:
+            if past.table_name and past.table_name != "csv_uploads":
+                try:
+                    with app_engine.begin() as conn:
+                        conn.execute(text(f'DROP TABLE IF EXISTS "{past.table_name}"'))
+                except Exception:
+                    pass
+            db.delete(past)
+        db.commit()
+
+        # Clean up any lingering orphaned csv data tables in app_engine (NEVER drop csv_uploads!)
+        from sqlalchemy import inspect as sa_inspect
+        app_insp = sa_inspect(app_engine)
+        lingering = [tbl for tbl in app_insp.get_table_names() if tbl.startswith("csv_") and tbl != "csv_uploads"]
+        if lingering:
+            with app_engine.begin() as conn:
+                for tbl in lingering:
+                    conn.execute(text(f'DROP TABLE IF EXISTS "{tbl}"'))
+    except Exception:
+        pass
+
+    # Actually store the cleaned data into the system database
+    _create_and_populate_table(table_name, column_info, rows_to_store)
 
     upload = CsvUpload(
         user_id=current_user.id,
         workspace_id=workspace_id,
         filename=file.filename,
         table_name=table_name,
-        row_count=len(rows),
+        row_count=len(rows_to_store),
         column_info=json.dumps(column_info),
         sensitive_columns=json.dumps(sensitive_cols),
     )
@@ -150,7 +266,7 @@ async def upload_csv(
 
     # Return preview (sensitive columns masked in sample data)
     sample_rows = []
-    for row in rows[:5]:
+    for row in rows_to_store[:5]:
         safe_row = {}
         for col in columns:
             if col in sensitive_cols:
@@ -163,12 +279,38 @@ async def upload_csv(
         "id": upload.id,
         "filename": file.filename,
         "table_name": table_name,
-        "row_count": len(rows),
+        "original_rows": len(rows),
+        "row_count": len(rows_to_store),
+        "null_rows_removed": null_rows_removed if remove_nulls else 0,
         "duplicate_count": duplicate_count,
+        "duplicates_removed": duplicate_count if remove_duplicates else 0,
         "columns": column_info,
         "sensitive_columns": sensitive_cols,
         "sample_rows": sample_rows,
+        "raw_sample_rows": rows_to_store[:5],
     }
+
+
+class UpdateSensitiveColumnsRequest(BaseModel):
+    sensitive_columns: list[str]
+
+
+@router.put("/uploads/{upload_id}/sensitive")
+def update_sensitive_columns(
+    upload_id: str,
+    payload: UpdateSensitiveColumnsRequest,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user),
+):
+    upload = db.get(CsvUpload, upload_id)
+    if not upload:
+        raise HTTPException(404, "Upload not found.")
+    if upload.user_id != current_user.id:
+        raise HTTPException(403, "Only the owner/admin can modify column visibility.")
+
+    upload.sensitive_columns = json.dumps(payload.sensitive_columns)
+    db.commit()
+    return {"status": "updated", "sensitive_columns": payload.sensitive_columns}
 
 
 @router.get("/uploads")
@@ -193,3 +335,35 @@ def list_uploads(
         }
         for u in uploads
     ]
+
+
+@router.delete("/uploads/{upload_id}")
+def delete_upload(
+    upload_id: str,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user),
+):
+    upload = db.get(CsvUpload, upload_id)
+    if not upload:
+        raise HTTPException(404, "Upload not found.")
+    if upload.user_id != current_user.id:
+        raise HTTPException(403, "Only the owner can delete this file.")
+
+    # Drop physical table from SQLite / app_engine (never drop csv_uploads!)
+    if upload.table_name and upload.table_name != "csv_uploads":
+        try:
+            with app_engine.begin() as conn:
+                conn.execute(text(f'DROP TABLE IF EXISTS "{upload.table_name}"'))
+        except Exception:
+            pass
+
+    db.delete(upload)
+    db.commit()
+
+    try:
+        refresh_schema_cache()
+    except Exception:
+        pass
+
+    return {"status": "deleted", "id": upload_id}
+

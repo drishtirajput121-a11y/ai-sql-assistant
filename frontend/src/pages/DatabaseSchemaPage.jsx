@@ -1,36 +1,32 @@
 import { useEffect, useState } from "react";
-import { Database, ChevronRight, ChevronDown, Table2, Columns3, RefreshCw, Search, Loader2, Key, Link2 } from "lucide-react";
+import { Database, ChevronRight, ChevronDown, Table2, Columns3, RefreshCw, Search, Loader2, Key, Link2, FileSpreadsheet, ArrowRight, Upload } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import { fetchSchema, refreshSchema } from "../services/api";
+import CsvUploadModal from "../components/Csv/CsvUploadModal";
 
 function TableNode({ table }) {
-  const [open, setOpen] = useState(false);
-  const pkCount = table.columns.filter((c) => c.tag === "PK").length;
-  const fkCount = table.columns.filter((c) => c.tag === "FK").length;
+  const [open, setOpen] = useState(true);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-surface transition-all hover:shadow-md">
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-surface shadow-sm transition-all hover:shadow-md">
       <button
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-slate-50"
       >
-        <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-indigo-100">
-          <Table2 size={16} className="text-indigo-600" />
+        <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-600">
+          <FileSpreadsheet size={18} />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-slate-800">{table.name}</p>
-          <p className="text-xs text-slate-400">{table.columns.length} columns</p>
-        </div>
-        <div className="flex items-center gap-2">
-          {pkCount > 0 && (
-            <span className="flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
-              <Key size={10} /> {pkCount}
+          <div className="flex items-center gap-2">
+            <p className="text-sm font-semibold text-slate-800">{table.display_name || table.name}</p>
+            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+              Active CSV
             </span>
-          )}
-          {fkCount > 0 && (
-            <span className="flex items-center gap-1 rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
-              <Link2 size={10} /> {fkCount}
-            </span>
-          )}
+          </div>
+          <p className="text-xs text-slate-400">
+            {table.columns.length} columns {table.row_count != null && `· ${table.row_count} rows`}
+            {table.display_name && table.display_name !== table.name && ` (table: ${table.name})`}
+          </p>
         </div>
         {open ? <ChevronDown size={16} className="text-slate-400" /> : <ChevronRight size={16} className="text-slate-400" />}
       </button>
@@ -47,20 +43,14 @@ function TableNode({ table }) {
             <tbody>
               {table.columns.map((col) => (
                 <tr key={col.name} className="border-t border-slate-100">
-                  <td className="flex items-center gap-2 py-2 text-slate-700">
-                    <Columns3 size={13} className="text-slate-400" />
+                  <td className="flex items-center gap-2 py-2 text-slate-700 font-mono text-xs">
+                    <Columns3 size={13} className="text-slate-400 shrink-0" />
                     {col.name}
                   </td>
                   <td className="py-2 text-right">
-                    {col.tag && (
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          col.tag === "PK"
-                            ? "bg-amber-100 text-amber-700"
-                            : "bg-blue-100 text-blue-700"
-                        }`}
-                      >
-                        {col.tag}
+                    {col.type && (
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                        {col.type}
                       </span>
                     )}
                   </td>
@@ -75,13 +65,17 @@ function TableNode({ table }) {
 }
 
 /**
- * Full Database Schema page — shows all tables, expandable columns, PK/FK tags.
+ * View Schema page — shows the schema of the currently uploaded CSV file only.
+ * When no file is uploaded, shows an empty state prompting the user to upload.
+ * Never shows default database tables.
  */
 export default function DatabaseSchemaPage() {
+  const navigate = useNavigate();
   const [schema, setSchema] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState("");
+  const [showUploadModal, setShowUploadModal] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -103,9 +97,15 @@ export default function DatabaseSchemaPage() {
     }
   };
 
-  const tables = schema?.tables?.filter((t) =>
-    t.name.toLowerCase().includes(search.toLowerCase())
-  ) || [];
+  const tables = schema?.tables?.filter((t) => {
+    const term = search.toLowerCase();
+    return (
+      t.name.toLowerCase().includes(term) ||
+      (t.display_name && t.display_name.toLowerCase().includes(term))
+    );
+  }) || [];
+
+  const hasUploadedFile = schema?.is_uploaded_file === true;
 
   return (
     <div className="scrollbar-thin flex-1 overflow-y-auto p-4 sm:p-6">
@@ -113,56 +113,136 @@ export default function DatabaseSchemaPage() {
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-indigo-500 text-white shadow-md">
-            <Database size={22} />
+            {hasUploadedFile ? <FileSpreadsheet size={22} /> : <Database size={22} />}
           </div>
           <div>
-            <h1 className="text-xl font-bold text-slate-800">Database Schema</h1>
-            <p className="text-sm text-slate-400">{schema?.schema || "public"} · {tables.length} tables</p>
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-bold text-slate-800">View Schema</h1>
+              {hasUploadedFile && (
+                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                  File Active
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-slate-400">
+              {hasUploadedFile
+                ? `${schema.filename} · ${tables.length} table · ${schema.row_count || 0} rows`
+                : "Upload a CSV file to see its schema here"}
+            </p>
           </div>
         </div>
 
-        <button
-          onClick={handleRefresh}
-          disabled={refreshing}
-          className="flex items-center gap-2 rounded-xl border border-slate-200 bg-surface px-4 py-2.5 text-sm font-medium text-slate-700 shadow-sm transition-all hover:bg-slate-50 disabled:opacity-50"
-        >
-          <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowUploadModal(true)}
+            className="flex items-center gap-1.5 rounded-xl border border-brand-300 bg-brand-50 px-4 py-2.5 text-sm font-semibold text-brand-700 shadow-sm transition-all hover:bg-brand-100"
+          >
+            <Upload size={15} />
+            {hasUploadedFile ? "Replace File" : "Upload CSV"}
+          </button>
+          {hasUploadedFile && (
+            <button
+              onClick={handleRefresh}
+              disabled={refreshing}
+              className="flex items-center gap-2 rounded-xl border border-slate-200 bg-surface px-4 py-2.5 text-sm font-medium text-slate-700 shadow-sm transition-all hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
+              Refresh
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Search */}
-      <div className="mb-6 flex items-center gap-2 rounded-xl border border-slate-200 bg-surface px-4 py-2.5 shadow-sm">
-        <Search size={16} className="text-slate-400" />
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search tables..."
-          className="flex-1 bg-transparent text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none"
-        />
-      </div>
-
-      {/* Content */}
+      {/* Loading */}
       {loading && (
-        <div className="flex items-center justify-center py-20">
+        <div className="flex items-center justify-center py-24">
           <Loader2 size={28} className="animate-spin text-brand-500" />
         </div>
       )}
 
-      {!loading && !schema && (
-        <div className="flex flex-col items-center py-20 text-center">
-          <Database size={40} className="mb-3 text-slate-300" />
-          <p className="text-sm font-medium text-slate-600">Could not load schema</p>
-          <p className="text-xs text-slate-400">Make sure the backend is running</p>
+      {/* Empty state — no file uploaded */}
+      {!loading && !hasUploadedFile && (
+        <div className="flex flex-col items-center justify-center py-24 text-center">
+          <div className="mb-5 flex h-20 w-20 items-center justify-center rounded-2xl bg-slate-100">
+            <FileSpreadsheet size={38} className="text-slate-300" />
+          </div>
+          <h2 className="mb-2 text-base font-semibold text-slate-700">No file uploaded yet</h2>
+          <p className="mb-6 max-w-xs text-sm text-slate-400">
+            Upload a CSV file from the Home page or click the button below. Once processed, its schema will appear here automatically.
+          </p>
+          <div className="flex gap-3">
+            <button
+              onClick={() => setShowUploadModal(true)}
+              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-brand-600 to-indigo-500 px-5 py-2.5 text-sm font-semibold text-white shadow-md hover:opacity-90"
+            >
+              <Upload size={16} />
+              Upload CSV File
+            </button>
+            <button
+              onClick={() => navigate("/")}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50"
+            >
+              Go to Home
+            </button>
+          </div>
         </div>
       )}
 
-      {!loading && schema && (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {tables.map((table) => (
-            <TableNode key={table.name} table={table} />
-          ))}
-        </div>
+      {/* Uploaded file schema */}
+      {!loading && hasUploadedFile && (
+        <>
+          {/* Info banner */}
+          <div className="mb-6 flex flex-col sm:flex-row items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
+                <FileSpreadsheet size={20} />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-emerald-900">
+                  Schema for: <span className="font-mono">{schema.filename}</span>
+                </p>
+                <p className="text-xs text-emerald-700">
+                  {schema.row_count} rows · uploaded {schema.uploaded_at ? new Date(schema.uploaded_at).toLocaleString() : ""}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => navigate("/new-query")}
+              className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow hover:bg-emerald-700"
+            >
+              Query this file in Chat
+              <ArrowRight size={14} />
+            </button>
+          </div>
+
+          {/* Search */}
+          <div className="mb-4 flex items-center gap-2 rounded-xl border border-slate-200 bg-surface px-4 py-2.5 shadow-sm">
+            <Search size={16} className="text-slate-400" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search columns..."
+              className="flex-1 bg-transparent text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none"
+            />
+          </div>
+
+          {/* Table list */}
+          <div className="grid gap-4 max-w-2xl">
+            {tables.map((table) => (
+              <TableNode key={table.name} table={table} />
+            ))}
+          </div>
+        </>
+      )}
+
+      {showUploadModal && (
+        <CsvUploadModal
+          onClose={() => setShowUploadModal(false)}
+          onSuccess={() => {
+            setShowUploadModal(false);
+            load();
+          }}
+        />
       )}
     </div>
   );

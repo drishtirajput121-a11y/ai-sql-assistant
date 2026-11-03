@@ -141,7 +141,7 @@ export function confirmWrite(token, session_id, confirm) {
  * (A bare number is still accepted as `limit` for older callers.)
  */
 export function fetchHistory(session_id, opts = {}) {
-  const { limit = 20, offset = 0, q = "", status = "all" } =
+  const { limit = 20, offset = 0, q = "", status = "all", workspace_id = null } =
     typeof opts === "number" ? { limit: opts } : opts;
   const params = new URLSearchParams({
     session_id,
@@ -149,12 +149,15 @@ export function fetchHistory(session_id, opts = {}) {
     offset: String(offset),
     status,
   });
+  if (workspace_id) params.set("workspace_id", workspace_id);
   if (q.trim()) params.set("q", q.trim());
   return _get(`/api/history?${params}`);
 }
 
-export function fetchHistoryStats(session_id) {
-  return _get(`/api/history/stats?session_id=${encodeURIComponent(session_id)}`);
+export function fetchHistoryStats(session_id, workspace_id = null) {
+  let url = `/api/history/stats?session_id=${encodeURIComponent(session_id)}`;
+  if (workspace_id) url += `&workspace_id=${encodeURIComponent(workspace_id)}`;
+  return _get(url);
 }
 
 export function fetchHistoryItem(historyId, session_id) {
@@ -223,11 +226,15 @@ export function fetchRateLimit(session_id = "default") {
 
 /* ---------- CSV Upload ---------- */
 
-export async function uploadCsv(file, workspaceId = null) {
+export async function uploadCsv(file, workspaceId = null, removeNulls = true, removeDuplicates = true) {
   const formData = new FormData();
   formData.append("file", file);
   if (workspaceId) formData.append("workspace_id", workspaceId);
-  const res = await fetch(`${API_BASE}/api/csv/upload`, {
+  const params = new URLSearchParams({
+    remove_nulls: String(removeNulls),
+    remove_duplicates: String(removeDuplicates),
+  });
+  const res = await fetch(`${API_BASE}/api/csv/upload?${params}`, {
     method: "POST",
     headers: _headers(), // no Content-Type so browser sets multipart boundary
     body: formData,
@@ -237,6 +244,14 @@ export async function uploadCsv(file, workspaceId = null) {
 
 export function fetchCsvUploads() {
   return _get("/api/csv/uploads");
+}
+
+export function deleteCsvUpload(uploadId) {
+  return _delete(`/api/csv/uploads/${uploadId}`);
+}
+
+export function updateSensitiveColumns(uploadId, sensitiveColumns) {
+  return _put(`/api/csv/uploads/${uploadId}/sensitive`, { sensitive_columns: sensitiveColumns });
 }
 
 

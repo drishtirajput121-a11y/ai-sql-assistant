@@ -26,12 +26,14 @@ router = APIRouter(prefix="/api/history", tags=["history"])
 StatusFilter = Literal["all", "success", "blocked"]
 
 
-def _visible(db: Session, session_id: str):
-    """Base query: this session's entries that haven't been deleted."""
-    return db.query(QueryHistory).filter(
-        QueryHistory.session_id == session_id,
+def _visible(db: Session, session_id: str, workspace_id: Optional[str] = None):
+    """Base query: entries that haven't been deleted for this session or workspace."""
+    query = db.query(QueryHistory).filter(
         QueryHistory.is_deleted == False,  # noqa: E712 — SQLAlchemy needs ==, not `is`
     )
+    if workspace_id:
+        return query.filter(QueryHistory.workspace_id == workspace_id)
+    return query.filter(QueryHistory.session_id == session_id)
 
 
 def _escape_like(term: str) -> str:
@@ -42,13 +44,14 @@ def _escape_like(term: str) -> str:
 @router.get("", response_model=HistoryListResponse)
 def list_history(
     session_id: str = "default",
+    workspace_id: Optional[str] = None,
     q: Optional[str] = None,
     status: StatusFilter = "all",
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_app_db),
 ):
-    query = _visible(db, session_id)
+    query = _visible(db, session_id, workspace_id=workspace_id)
 
     if q and q.strip():
         query = query.filter(
@@ -77,20 +80,24 @@ def list_history(
 # NOTE: /stats must be declared BEFORE /{history_id}, otherwise FastAPI would
 # treat the word "stats" as a history id.
 @router.get("/stats", response_model=HistoryStats)
-def history_stats(session_id: str = "default", db: Session = Depends(get_app_db)):
-    base = _visible(db, session_id)
+def history_stats(
+    session_id: str = "default",
+    workspace_id: Optional[str] = None,
+    db: Session = Depends(get_app_db),
+):
+    base = _visible(db, session_id, workspace_id=workspace_id)
     total = base.count()
     blocked = base.filter(QueryHistory.is_blocked == True).count()  # noqa: E712
-    avg_ms = (
-        db.query(func.avg(QueryHistory.execution_time_ms))
-        .filter(
-            QueryHistory.session_id == session_id,
-            QueryHistory.is_deleted == False,  # noqa: E712
-            QueryHistory.is_blocked == False,  # noqa: E712
-            QueryHistory.execution_time_ms.isnot(None),
-        )
-        .scalar()
+    avg_query = db.query(func.avg(QueryHistory.execution_time_ms)).filter(
+        QueryHistory.is_deleted == False,  # noqa: E712
+        QueryHistory.is_blocked == False,  # noqa: E712
+        QueryHistory.execution_time_ms.isnot(None),
     )
+    if workspace_id:
+        avg_query = avg_query.filter(QueryHistory.workspace_id == workspace_id)
+    else:
+        avg_query = avg_query.filter(QueryHistory.session_id == session_id)
+    avg_ms = avg_query.scalar()
     return HistoryStats(
         total=total,
         successful=total - blocked,

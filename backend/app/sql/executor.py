@@ -13,7 +13,7 @@ import sqlglot
 from sqlglot import exp
 from sqlalchemy import text
 
-from app.db.session import target_engine, write_engine
+from app.db.session import target_engine, write_engine, app_engine
 from app.config import settings
 
 
@@ -49,6 +49,20 @@ def execute_query(sql: str, max_rows: int | None = None) -> tuple[list[str], lis
     safe_sql = _ensure_limit(sql, max_rows)
 
     start = time.perf_counter()
+
+    parsed = sqlglot.parse_one(safe_sql, read="postgres")
+    tables_in_query = {t.name.lower() for t in parsed.find_all(exp.Table)}
+
+    # If any table is a user-uploaded CSV table stored in app_engine (SQLite):
+    if any(t.startswith("csv_") for t in tables_in_query):
+        sqlite_sql = parsed.sql(dialect="sqlite")
+        with app_engine.connect() as conn:
+            result = conn.execute(text(sqlite_sql))
+            columns = list(result.keys())
+            rows = [dict(zip(columns, row)) for row in result.fetchall()]
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        return columns, rows, elapsed_ms
+
     with target_engine.connect() as conn:
         with conn.begin():
             # Belt-and-suspenders: even if a write somehow got past the

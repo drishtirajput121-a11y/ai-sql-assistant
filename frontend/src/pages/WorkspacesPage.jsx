@@ -235,23 +235,44 @@ export default function WorkspacesPage() {
                   {activeTab[ws.id] === "history" && (
                     <div>
                       {!history[ws.id] ? (
-                        <p className="text-sm text-slate-400">Loading history…</p>
+                        <p className="text-sm text-slate-400 py-4 text-center">Loading workspace history…</p>
                       ) : history[ws.id].length === 0 ? (
-                        <p className="text-sm text-slate-400">No shared history yet.</p>
+                        <div className="py-6 text-center text-slate-400">
+                          <History size={24} className="mx-auto mb-1 text-slate-300" />
+                          <p className="text-xs">No shared queries executed in this workspace yet.</p>
+                        </div>
                       ) : (
-                        <div className="space-y-2">
+                        <div className="space-y-2.5">
                           {history[ws.id].map((h) => (
-                            <div key={h.id} className="rounded-xl border border-slate-100 p-3 text-xs">
-                              <p className="font-medium text-slate-700 mb-1">{h.question}</p>
-                              {h.generated_sql && (
-                                <pre className="mt-1 overflow-x-auto rounded bg-slate-50 p-2 text-slate-500 font-mono text-xs">
+                            <div key={h.id} className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm text-xs">
+                              <div className="flex items-start justify-between gap-2">
+                                <p className="font-semibold text-slate-800">{h.question}</p>
+                                {h.is_blocked ? (
+                                  <span className="shrink-0 rounded bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-700">
+                                    Blocked
+                                  </span>
+                                ) : (
+                                  <span className="shrink-0 rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                    Success
+                                  </span>
+                                )}
+                              </div>
+                              {h.generated_sql ? (
+                                <pre className="mt-2 overflow-x-auto rounded-lg bg-slate-50 p-2.5 font-mono text-xs text-slate-700 border border-slate-200">
                                   {h.generated_sql}
                                 </pre>
+                              ) : (
+                                ws.role === "viewer" && (
+                                  <p className="mt-1 text-[11px] italic text-slate-400">
+                                    🔒 SQL syntax is hidden based on Viewer role permissions.
+                                  </p>
+                                )
                               )}
-                              <p className="mt-1.5 text-slate-400">
-                                {new Date(h.created_at).toLocaleString()}
-                                {h.rows_returned != null && ` · ${h.rows_returned} rows`}
-                              </p>
+                              <div className="mt-2 flex items-center gap-3 text-slate-400 text-[11px]">
+                                <span>{new Date(h.created_at).toLocaleString()}</span>
+                                {h.rows_returned != null && <span>· {h.rows_returned} rows</span>}
+                                {h.execution_time_ms != null && <span>· {h.execution_time_ms} ms</span>}
+                              </div>
                             </div>
                           ))}
                         </div>

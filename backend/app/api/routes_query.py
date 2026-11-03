@@ -20,7 +20,8 @@ from sqlalchemy.exc import DataError, DBAPIError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from app.db.session import get_app_db
-from app.db.models import QueryHistory, User, Workspace, WorkspaceMember
+from app.db.models import QueryHistory, User, Workspace, WorkspaceMember, CsvUpload
+import json
 from app.schemas.query import (
     QueryRequest, QueryResponse, ValidationResult, QueryDetails, ChartConfig, WriteConfirmation,
 )
@@ -310,6 +311,20 @@ def run_query(
         (time.perf_counter() - db_start) * 1000,
         f" | repairs={repairs}" if repairs else "",
     )
+
+    # Mask any sensitive columns if querying CSV tables
+    for t in generation.tables_used:
+        if t.startswith('csv_'):
+            upload = db.query(CsvUpload).filter(CsvUpload.table_name == t).first()
+            if upload and upload.sensitive_columns:
+                try:
+                    sens_list = set(json.loads(upload.sensitive_columns))
+                    for r in rows:
+                        for col in columns:
+                            if col in sens_list:
+                                r[col] = '*** hidden ***'
+                except Exception:
+                    pass
 
     return QueryResponse(
         intro=_answer_line(len(rows), generation.tables_used, prefs.max_rows, repairs > 0),

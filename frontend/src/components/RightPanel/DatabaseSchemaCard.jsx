@@ -1,30 +1,35 @@
 import { useEffect, useState } from "react";
-import { Database, ChevronRight, ChevronDown, Table2, Columns3 } from "lucide-react";
+import { Database, ChevronRight, ChevronDown, Columns3, FileSpreadsheet, Upload } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import PanelCard from "./PanelCard";
-
-const API_BASE = "http://localhost:8000";
+import { fetchSchema } from "../../services/api";
 
 function TableNode({ table }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   return (
     <div>
       <button
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-1.5 rounded-md py-1.5 pl-6 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
+        className="flex w-full items-center gap-1.5 rounded-md py-1.5 pl-2 text-left text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
       >
-        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-        <Table2 size={14} className="text-slate-400" />
-        {table.name}
+        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <FileSpreadsheet size={13} className="text-emerald-600" />
+        <span className="truncate">{table.display_name || table.name}</span>
+        <span className="ml-auto text-[10px] font-normal text-emerald-600 shrink-0">
+          {table.row_count != null ? `${table.row_count} rows` : ""}
+        </span>
       </button>
       {open && (
-        <ul className="ml-14 space-y-1 border-l border-slate-100 pl-3">
+        <ul className="ml-8 space-y-0.5 border-l border-emerald-100 pl-3">
           {table.columns.map((col) => (
-            <li key={col.name} className="flex items-center gap-1.5 py-1 text-sm text-slate-500">
-              <Columns3 size={13} className="text-slate-300" />
-              {col.name}
-              {col.tag && (
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
-                  {col.tag}
+            <li key={col.name} className="flex items-center justify-between py-0.5 text-[11px] text-slate-600">
+              <span className="flex items-center gap-1 truncate">
+                <Columns3 size={11} className="text-slate-300 shrink-0" />
+                {col.name}
+              </span>
+              {col.type && (
+                <span className="ml-1 shrink-0 rounded bg-slate-100 px-1 font-mono text-[9px] text-slate-500">
+                  {col.type}
                 </span>
               )}
             </li>
@@ -36,27 +41,45 @@ function TableNode({ table }) {
 }
 
 export default function DatabaseSchemaCard() {
+  const navigate = useNavigate();
   const [schema, setSchema] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch(`${API_BASE}/api/schema`)
-      .then((res) => res.json())
+    fetchSchema()
       .then(setSchema)
       .catch(() => setSchema(null))
       .finally(() => setLoading(false));
   }, []);
 
   return (
-    <PanelCard icon={Database} title="Database Schema">
-      {loading && <p className="text-sm text-slate-400">Loading schema...</p>}
-      {!loading && !schema && <p className="text-sm text-slate-400">Couldn't load schema.</p>}
-      {schema && (
+    <PanelCard icon={Database} title="File Schema">
+      {loading && <p className="text-xs text-slate-400">Loading...</p>}
+
+      {!loading && (!schema || !schema.is_uploaded_file) && (
+        <div className="flex flex-col items-center py-4 text-center gap-2">
+          <FileSpreadsheet size={28} className="text-slate-200" />
+          <p className="text-xs text-slate-400">No file uploaded yet</p>
+          <button
+            onClick={() => navigate("/database-schema")}
+            className="inline-flex items-center gap-1 rounded-lg bg-brand-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-700"
+          >
+            <Upload size={11} /> Upload CSV
+          </button>
+        </div>
+      )}
+
+      {!loading && schema?.is_uploaded_file && (
         <div>
-          <p className="flex items-center gap-1.5 py-1 text-sm font-semibold text-slate-700">
-            <ChevronDown size={14} />
-            {schema.schema}
-          </p>
+          <div className="flex items-center gap-1.5 border-b border-slate-100 pb-2 mb-2">
+            <FileSpreadsheet size={13} className="text-emerald-600 shrink-0" />
+            <span className="truncate text-xs font-semibold text-slate-700 font-mono">
+              {schema.filename}
+            </span>
+            <span className="ml-auto shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+              Active
+            </span>
+          </div>
           <div className="space-y-1">
             {schema.tables.map((table) => (
               <TableNode key={table.name} table={table} />
