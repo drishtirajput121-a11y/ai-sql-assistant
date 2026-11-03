@@ -72,7 +72,7 @@ def _is_trivially_true(condition: exp.Expression) -> bool:
     return False
 
 
-def validate_write_sql(sql: str, allowed_tables: set[str]) -> WriteValidation:
+def validate_write_sql(sql: str, allowed_tables: set[str], schema: dict | None = None) -> WriteValidation:
     cleaned = sql.strip().rstrip(";")
     if not cleaned:
         return WriteValidation(False, "No statement was generated.")
@@ -112,8 +112,15 @@ def validate_write_sql(sql: str, allowed_tables: set[str]) -> WriteValidation:
         )
 
     valid_columns: set[str] = set()
-    for table_name in tables:
-        valid_columns |= get_all_column_names(table_name)
+    if schema is not None:
+        for table_name in tables:
+            table_info = schema.get(table_name)
+            if table_info is not None:
+                valid_columns.update(column.name for column in table_info.columns)
+    else:
+        # Backwards compatibility for internal callers. API routes pass scoped schema.
+        for table_name in tables:
+            valid_columns |= get_all_column_names(table_name)
 
     referenced = {c.name for c in statement.find_all(exp.Column) if c.name}
     # INSERT INTO t (a, b) ...  — the column list is plain identifiers, not Column nodes.

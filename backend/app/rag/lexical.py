@@ -73,12 +73,16 @@ def match_schema(question: str, schema: dict) -> LexicalMatch:
         return result
 
     for table, info in schema.items():
-        # 1) the whole table name ("orders", "shipping_addresses")
+        # 1) Whole table name. CSV tables are internally named like
+        # csv_customers_a1b2c3d4; compare the readable filename stem too.
+        table_lower = table.lower()
+        readable_name = re.sub(r"_[0-9a-f]{8}$", "", table_lower)
+        readable_name = re.sub(r"^csv_", "", readable_name)
         full, full_token = 0.0, ""
         for tok in tokens:
-            s = similarity(tok, table.lower())
-            if s > full:
-                full, full_token = s, tok
+            score = max(similarity(tok, table_lower), similarity(tok, readable_name))
+            if score > full:
+                full, full_token = score, tok
 
         # 2) one word of a multi-word name ("order" in order_items) — weak evidence
         part = 0.0

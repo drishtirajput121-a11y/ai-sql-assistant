@@ -39,61 +39,22 @@ class TableInfo:
         return f"Table '{self.name}' with columns: {col_descriptions}"
 
 
-_schema_cache: dict[str, TableInfo] | None = None
+# Cache is separated by identity. A process-wide cache containing one user's CSV
+# schema must never be reused for another user or workspace.
+_schema_cache: dict[tuple[str | None, str | None], dict[str, TableInfo]] = {}
 
 
-def get_schema(force_refresh: bool = False) -> dict[str, TableInfo]:
-    """Returns {table_name: TableInfo}, from cache unless force_refresh.
-    When a CSV file is uploaded, returns schema ONLY for that uploaded file,
-    excluding past files and target database tables.
-    """
-    global _schema_cache
-    if _schema_cache is not None and not force_refresh:
-        return _schema_cache
-
-    # 1. Check if there is an active uploaded CSV file in the system
-    try:
-        from app.db.session import AppSessionLocal
-        from app.db.models import CsvUpload
-        with AppSessionLocal() as s:
-            active_upload = s.query(CsvUpload).order_by(CsvUpload.created_at.desc()).first()
-            if active_upload:
-                app_inspector = inspect(app_engine)
-                if active_upload.table_name in app_inspector.get_table_names():
-                    csv_columns = [
-                        ColumnInfo(
-                            name=col["name"],
-                            type=str(col["type"]),
-                            is_primary_key=False,
-                            is_foreign_key=False,
-                        )
-                        for col in app_inspector.get_columns(active_upload.table_name)
-                    ]
-                    schema = {
-                        active_upload.table_name: TableInfo(
-                            name=active_upload.table_name,
-                            columns=csv_columns,
-                        )
-                    }
-                    _schema_cache = schema
-                    return schema
-    except Exception:
-        pass
-
-    # 2. Otherwise fall back to target_engine tables
-    inspector = inspect(target_engine)
+def _inspect_tables(engine, table_names: list[str] | None = None) -> dict[str, TableInfo]:
+    inspector = inspect(engine)
+    available = set(inspector.get_table_names())
+    names = sorted(available if table_names is None else (set(table_names) & available))
     schema: dict[str, TableInfo] = {}
-
-    for table_name in inspector.get_table_names():
-        pk_columns = set(inspector.get_pk_constraint(table_name).get("constrained_columns", []))
-
+    for table_name in names:
+        pk_columns = set(inspector.get_pk_constraint(table_name).get("constrained_columns", []) or [])
         fk_lookup: dict[str, str] = {}
         for fk in inspector.get_foreign_keys(table_name):
-            # fk["constrained_columns"] and fk["referred_table"]/["referred_columns"]
-            # are parallel lists; zip them in case of composite FKs.
-            for local_col, ref_col in zip(fk["constrained_columns"], fk["referred_columns"]):
+            for local_col, ref_col in zip(fk.get("constrained_columns") or [], fk.get("referred_columns") or []):
                 fk_lookup[local_col] = f"{fk['referred_table']}.{ref_col}"
-
         columns = [
             ColumnInfo(
                 name=col["name"],
@@ -104,26 +65,76 @@ def get_schema(force_refresh: bool = False) -> dict[str, TableInfo]:
             )
             for col in inspector.get_columns(table_name)
         ]
-
         schema[table_name] = TableInfo(name=table_name, columns=columns)
-
-    _schema_cache = schema
     return schema
 
 
-def refresh_schema_cache() -> dict[str, TableInfo]:
-    global _schema_cache
-    _schema_cache = None
-    return get_schema(force_refresh=True)
+def get_schema(
+    force_refresh: bool = False,
+    user_id: str | None = None,
+    workspace_id: str | None = None,
+) -> dict[str, TableInfo]:
+    """Return schema visible in the requested scope.
+
+    If workspace_id is supplied, only that workspace's CSV uploads are included.
+    Otherwise, when user_id is supplied, only that user's personal CSV uploads
+    (workspace_id IS NULL) are included. If the scope has no CSV uploads, fall
+    back to the configured target database schema.
+    """
+    cache_key = (str(user_id) if user_id is not None else None,
+                 str(workspace_id) if workspace_id is not None else None)
+    if cache_key in _schema_cache and not force_refresh:
+        return _schema_cache[cache_key]
+
+    scoped = user_id is not None or workspace_id is not None
+    if scoped:
+        from app.db.session import AppSessionLocal
+        from app.db.models import CsvUpload
+        with AppSessionLocal() as session:
+            query = session.query(CsvUpload)
+            if workspace_id is not None:
+                query = query.filter(CsvUpload.workspace_id == workspace_id)
+            else:
+                query = query.filter(
+                    CsvUpload.user_id == user_id,
+                    CsvUpload.workspace_id.is_(None),
+                )
+            uploads = query.all()
+        table_names = [u.table_name for u in uploads if u.table_name]
+        if table_names:
+            schema = _inspect_tables(app_engine, table_names)
+            _schema_cache[cache_key] = schema
+            return schema
+
+    schema = _inspect_tables(target_engine)
+    _schema_cache[cache_key] = schema
+    return schema
 
 
-def get_all_table_names() -> list[str]:
-    return list(get_schema().keys())
+def refresh_schema_cache(
+    user_id: str | None = None,
+    workspace_id: str | None = None,
+) -> dict[str, TableInfo]:
+    """Invalidate and rebuild one scope, or every cached scope when omitted."""
+    if user_id is None and workspace_id is None:
+        _schema_cache.clear()
+        return get_schema(force_refresh=True)
+    key = (str(user_id) if user_id is not None else None,
+           str(workspace_id) if workspace_id is not None else None)
+    _schema_cache.pop(key, None)
+    return get_schema(force_refresh=True, user_id=user_id, workspace_id=workspace_id)
 
 
-def get_all_column_names(table_name: str) -> set[str]:
-    """Used by the validator to check a query only touches real columns."""
-    schema = get_schema()
+def get_all_table_names(
+    user_id: str | None = None, workspace_id: str | None = None
+) -> list[str]:
+    return list(get_schema(user_id=user_id, workspace_id=workspace_id).keys())
+
+
+def get_all_column_names(
+    table_name: str, user_id: str | None = None, workspace_id: str | None = None
+) -> set[str]:
+    schema = get_schema(user_id=user_id, workspace_id=workspace_id)
     if table_name not in schema:
         return set()
-    return {c.name for c in schema[table_name].columns}
+    return {column.name for column in schema[table_name].columns}

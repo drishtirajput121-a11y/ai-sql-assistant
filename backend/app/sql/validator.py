@@ -59,6 +59,7 @@ def validate_sql(
     restricted_tables: set[str] | None = None,
     restricted_columns: set[str] | None = None,
     user_role: str | None = None,
+    schema: dict | None = None,
 ) -> ValidationResult:
     if user_role == "viewer":
         return ValidationResult(
@@ -121,8 +122,17 @@ def validate_sql(
     # Column whitelist, allowing for SELECT-defined aliases used later
     # (e.g. GROUP BY / ORDER BY an alias) which aren't real columns.
     valid_columns: set[str] = set()
-    for table_name in tables_referenced:
-        valid_columns |= get_all_column_names(table_name)
+    if schema is not None:
+        # Use the exact schema already scoped to this authenticated user/workspace.
+        for table_name in tables_referenced:
+            table_info = schema.get(table_name)
+            if table_info is not None:
+                valid_columns.update(column.name for column in table_info.columns)
+    else:
+        # Backwards compatibility for internal callers; API query routes should
+        # always pass the scoped schema explicitly.
+        for table_name in tables_referenced:
+            valid_columns |= get_all_column_names(table_name)
 
     select_aliases = {a.alias for a in statement.find_all(exp.Alias) if a.alias}
     referenced_columns = {c.name for c in statement.find_all(exp.Column) if c.name}

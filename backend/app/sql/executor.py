@@ -50,23 +50,43 @@ def _ensure_limit(sql: str, max_rows: int | None = None) -> str:
     return parsed.sql(dialect="postgres")
 
 
-def execute_query(sql: str, max_rows: int | None = None) -> tuple[list[str], list[dict], float]:
-    """Returns (column_names, rows_as_dicts, execution_time_ms)."""
+def execute_query(
+    sql: str,
+    max_rows: int | None = None,
+    allowed_tables: set[str] | None = None,
+) -> tuple[list[str], list[dict], float]:
+    """Returns (column_names, rows_as_dicts, execution_time_ms).
+
+    API callers pass the authenticated user's scoped table allowlist as a final
+    execution-time guard. Internal maintenance/preview callers may omit it only
+    after performing their own authorization and validation.
+    """
     safe_sql = _ensure_limit(sql, max_rows)
 
     start = time.perf_counter()
 
     parsed = sqlglot.parse_one(safe_sql, read="postgres")
-    tables_in_query = {t.name.lower() for t in parsed.find_all(exp.Table)}
+    tables_in_query = {t.name for t in parsed.find_all(exp.Table)}
+    if allowed_tables is not None:
+        unknown = tables_in_query - allowed_tables
+        if unknown:
+            raise PermissionError(
+                "Query attempted to access table(s) outside the current user's scope: "
+                + ", ".join(sorted(unknown))
+            )
 
     # If any table is a user-uploaded CSV table stored in app_engine:
     if any(t.startswith("csv_") for t in tables_in_query):
         dialect = "sqlite" if "sqlite" in str(app_engine.url).lower() else "postgres"
         target_sql = parsed.sql(dialect=dialect)
         with app_engine.connect() as conn:
-            result = conn.execute(text(target_sql))
-            columns = list(result.keys())
-            rows = [dict(zip(columns, row)) for row in result.fetchall()]
+            with conn.begin():
+                if "postgres" in conn.engine.dialect.name.lower():
+                    conn.execute(text("SET TRANSACTION READ ONLY"))
+                    _set_timeout(conn)
+                result = conn.execute(text(target_sql))
+                columns = list(result.keys())
+                rows = [dict(zip(columns, row)) for row in result.fetchall()]
         elapsed_ms = (time.perf_counter() - start) * 1000
         return columns, rows, elapsed_ms
 

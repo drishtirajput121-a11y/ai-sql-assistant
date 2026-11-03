@@ -95,6 +95,8 @@ def run_query(
     restricted_columns = None
     if payload.workspace_id:
         ws = db.get(Workspace, payload.workspace_id)
+        if not ws:
+            raise HTTPException(404, "Workspace not found.")
         if ws:
             if ws.owner_id == user.id:
                 user_role = "admin"
@@ -130,7 +132,12 @@ def run_query(
         )
 
     # 1. RAG retrieval + SQL generation
-    generation = generator.generate_sql_for_question(question, session_id)
+    generation = generator.generate_sql_for_question(
+        question,
+        session_id,
+        user_id=str(user.id),
+        workspace_id=str(payload.workspace_id) if payload.workspace_id else None,
+    )
 
     if generation.is_ambiguous:
         return QueryResponse(
@@ -153,13 +160,15 @@ def run_query(
     if write_validator.classify_sql(generation.sql) == "write":
         # Check if this write is targeting tables that the current user owns (e.g. personal CSV)
         is_my_csv = False
-        if any(t.startswith("csv_") for t in generation.tables_used):
+        if not payload.workspace_id and any(t.startswith("csv_") for t in generation.tables_used):
             my_tables = {
-                u.table_name
-                for u in db.query(CsvUpload).filter(CsvUpload.user_id == user.id).all()
+                upload.table_name
+                for upload in db.query(CsvUpload).filter(
+                    CsvUpload.user_id == user.id,
+                    CsvUpload.workspace_id.is_(None),
+                ).all()
             }
-            if any(t in my_tables for t in generation.tables_used):
-                is_my_csv = True
+            is_my_csv = bool(set(generation.tables_used) & my_tables)
 
         if user_role == "analyst" and not is_my_csv:
             return QueryResponse(
@@ -177,11 +186,19 @@ def run_query(
                 tables_used=generation.tables_used,
                 history_id="",
             )
-        return _propose_write(question, session_id, generation, db, workspace_id=payload.workspace_id)
+        return _propose_write(
+            question, session_id, generation, db,
+            workspace_id=payload.workspace_id,
+            user_id=str(user.id),
+        )
 
     # The user's saved Settings: row cap, default chart type, database name.
     prefs = get_user_prefs(db, user.id)
-    allowed_tables = set(schema_introspector.get_all_table_names())
+    scoped_schema = schema_introspector.get_schema(
+        user_id=str(user.id),
+        workspace_id=str(payload.workspace_id) if payload.workspace_id else None,
+    )
+    allowed_tables = set(scoped_schema.keys())
 
     # 2 + 3. Validate, then execute (read-only, capped to the user's max rows, timed out).
     # If the model made a FIXABLE mistake — a column that doesn't exist, a syntax error,
@@ -200,11 +217,14 @@ def run_query(
             restricted_tables=restricted_tables,
             restricted_columns=restricted_columns,
             user_role=user_role,
+            schema=scoped_schema,
         )
 
         if validation.passed:
             try:
-                columns, rows, elapsed_ms = executor.execute_query(sql, max_rows=prefs.max_rows)
+                columns, rows, elapsed_ms = executor.execute_query(
+                    sql, max_rows=prefs.max_rows, allowed_tables=allowed_tables
+                )
                 break
             except (ProgrammingError, DataError) as exc:  # bad column / syntax / type mismatch
                 problem = exec_error = _db_error_line(exc)
@@ -326,7 +346,15 @@ def run_query(
     # Mask any sensitive columns if querying CSV tables
     for t in generation.tables_used:
         if t.startswith('csv_'):
-            upload = db.query(CsvUpload).filter(CsvUpload.table_name == t).first()
+            upload_query = db.query(CsvUpload).filter(CsvUpload.table_name == t)
+            if payload.workspace_id:
+                upload_query = upload_query.filter(CsvUpload.workspace_id == payload.workspace_id)
+            else:
+                upload_query = upload_query.filter(
+                    CsvUpload.user_id == user.id,
+                    CsvUpload.workspace_id.is_(None),
+                )
+            upload = upload_query.first()
             if upload and upload.sensitive_columns:
                 try:
                     sens_list = set(json.loads(upload.sensitive_columns))
@@ -360,10 +388,20 @@ def run_query(
     )
 
 
-def _propose_write(question: str, session_id: str, generation, db: Session, workspace_id: str | None = None) -> QueryResponse:
+def _propose_write(
+    question: str, session_id: str, generation, db: Session,
+    workspace_id: str | None = None, user_id: str | None = None,
+) -> QueryResponse:
     """Validate a data-changing statement and ask the user before doing anything."""
-    allowed_tables = set(schema_introspector.get_all_table_names())
-    check = write_validator.validate_write_sql(generation.sql, allowed_tables)
+    allowed_tables = set(schema_introspector.get_all_table_names(
+        user_id=user_id,
+        workspace_id=str(workspace_id) if workspace_id else None,
+    ))
+    scoped_schema = schema_introspector.get_schema(
+        user_id=user_id,
+        workspace_id=str(workspace_id) if workspace_id else None,
+    )
+    check = write_validator.validate_write_sql(generation.sql, allowed_tables, schema=scoped_schema)
 
     if not check.passed:
         row = QueryHistory(

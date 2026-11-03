@@ -33,13 +33,14 @@ def warm_up() -> None:
 
 
 def retrieve_with_hints(
-    question: str, top_k: int | None = None, min_score: float | None = None
+    question: str, top_k: int | None = None, min_score: float | None = None,
+    user_id: str | None = None, workspace_id: str | None = None,
 ) -> tuple[list[RetrievedTable], LexicalMatch]:
     """Returns (relevant tables, best first) and the typo/mention hints for the prompt."""
     top_k = top_k or settings.schema_retrieval_top_k
     min_score = settings.schema_retrieval_min_score if min_score is None else min_score
 
-    schema = get_schema()
+    schema = get_schema(user_id=user_id, workspace_id=workspace_id)
     if not schema:
         return [], LexicalMatch()
 

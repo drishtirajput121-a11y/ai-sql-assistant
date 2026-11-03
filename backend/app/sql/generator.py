@@ -58,9 +58,13 @@ def format_hints(match: LexicalMatch) -> str:
     return "\n".join(lines)
 
 
-def generate_sql_for_question(question: str, session_id: str) -> GenerationResult:
+def generate_sql_for_question(
+    question: str, session_id: str, user_id: str | None = None, workspace_id: str | None = None
+) -> GenerationResult:
     t0 = time.perf_counter()
-    retrieved, lexical = retrieve_with_hints(question)
+    retrieved, lexical = retrieve_with_hints(
+        question, user_id=user_id, workspace_id=workspace_id
+    )
     retrieve_ms = (time.perf_counter() - t0) * 1000
 
     if not retrieved:
@@ -68,7 +72,7 @@ def generate_sql_for_question(question: str, session_id: str) -> GenerationResul
         # rather than generating SQL for a guess. Saves an API call too.
         return GenerationResult(sql="", tables_used=[], schema_context="", is_ambiguous=True)
 
-    schema = get_schema()
+    schema = get_schema(user_id=user_id, workspace_id=workspace_id)
     schema_context = build_schema_context(schema, retrieved)
 
     conversation_context = conversation_memory.format_history_for_prompt(session_id)

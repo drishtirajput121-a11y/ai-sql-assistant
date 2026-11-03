@@ -171,8 +171,12 @@ def confirm_write(
         )
 
     # Defense in depth: re-run the safety checks against the CURRENT schema.
-    allowed_tables = set(schema_introspector.get_all_table_names())
-    check = write_validator.validate_write_sql(pending.sql, allowed_tables)
+    scoped_schema = schema_introspector.get_schema(
+        user_id=str(current_user.id),
+        workspace_id=str(row.workspace_id) if row.workspace_id else None,
+    )
+    allowed_tables = set(scoped_schema.keys())
+    check = write_validator.validate_write_sql(pending.sql, allowed_tables, schema=scoped_schema)
     if not check.passed:
         if row is not None:
             row.block_reason = check.message
@@ -267,13 +271,25 @@ def confirm_write(
         primary_table = pending.tables[0]
         try:
             fetch_sql = f'SELECT * FROM "{primary_table}"'
-            post_columns, post_rows, _ = executor.execute_query(fetch_sql, max_rows=settings.max_rows_returned)
+            post_columns, post_rows, _ = executor.execute_query(
+                fetch_sql,
+                max_rows=settings.max_rows_returned,
+                allowed_tables=allowed_tables,
+            )
 
             # Mask sensitive columns (e.g. password, token, or user-hidden columns)
             sens_set = set()
             for t in pending.tables:
                 if t.startswith("csv_"):
-                    upload = db.query(CsvUpload).filter(CsvUpload.table_name == t).first()
+                    upload_query = db.query(CsvUpload).filter(CsvUpload.table_name == t)
+                    if row.workspace_id:
+                        upload_query = upload_query.filter(CsvUpload.workspace_id == row.workspace_id)
+                    else:
+                        upload_query = upload_query.filter(
+                            CsvUpload.user_id == current_user.id,
+                            CsvUpload.workspace_id.is_(None),
+                        )
+                    upload = upload_query.first()
                     if upload and upload.sensitive_columns:
                         try:
                             sens_set.update(s.lower().strip() for s in json.loads(upload.sensitive_columns))
