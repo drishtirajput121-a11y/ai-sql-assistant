@@ -228,9 +228,15 @@ export function fetchRateLimit(session_id = "default") {
 
 /* ---------- CSV Upload ---------- */
 
-export async function uploadCsv(file, workspaceId = null, removeNulls = true, removeDuplicates = true) {
+export async function uploadCsv(files, workspaceId = null, removeNulls = true, removeDuplicates = true) {
   const formData = new FormData();
-  formData.append("file", file);
+  const fileList = Array.isArray(files) ? files : [files];
+  for (const f of fileList) {
+    formData.append("files", f);
+  }
+  if (fileList.length === 1) {
+    formData.append("file", fileList[0]);
+  }
   // The backend reads workspace_id from the query string (not the form body).
   const params = new URLSearchParams({
     remove_nulls: String(removeNulls),
@@ -308,5 +314,3 @@ export function acceptInvite(token) {
 export function fetchWorkspaceHistory(workspaceId, limit = 50) {
   return _get(`/api/workspaces/${workspaceId}/history?limit=${limit}`);
 }
-
-

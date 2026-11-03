@@ -1,7 +1,7 @@
 """
 CSV Upload & Processing API
 
-POST /api/csv/upload   — upload a CSV file; returns analysis + table_name (up to 5 files per user/workspace)
+POST /api/csv/upload   — upload 1 to 5 CSV files at once; returns analysis + table_names
 GET  /api/csv/uploads  — list my CSV uploads (or every file in a workspace I belong to: ?workspace_id=)
 """
 
@@ -131,15 +131,31 @@ def _create_and_populate_table(table_name: str, column_info: list[dict], rows: l
 
 @router.post("/upload")
 async def upload_csv(
-    file: UploadFile = File(...),
+    files: Optional[list[UploadFile]] = File(None),
+    file: Optional[UploadFile] = File(None),
     workspace_id: Optional[str] = None,
     remove_nulls: bool = True,
     remove_duplicates: bool = True,
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not file.filename.endswith(".csv"):
-        raise HTTPException(400, "Only CSV files are accepted.")
+    upload_list: list[UploadFile] = []
+    seen_names = set()
+    if files:
+        for f in files:
+            if f and f.filename:
+                fn = f.filename.lower()
+                if fn not in seen_names:
+                    seen_names.add(fn)
+                    upload_list.append(f)
+    if file and file.filename:
+        fn = file.filename.lower()
+        if fn not in seen_names:
+            seen_names.add(fn)
+            upload_list.append(file)
+
+    if not upload_list:
+        raise HTTPException(400, "No CSV files provided.")
 
     if workspace_id:
         _require_member(workspace_id, current_user, db)
@@ -147,91 +163,9 @@ async def upload_csv(
         if current_user.id not in workspace_admin_ids(ws, db):
             raise HTTPException(403, "Only workspace admins can upload CSV files to a workspace.")
 
-    content_bytes = await file.read()
-    if len(content_bytes) > 10 * 1024 * 1024:  # 10 MB limit
-        raise HTTPException(413, "File too large. Maximum size is 10 MB.")
-
-    try:
-        content = content_bytes.decode("utf-8-sig")  # handle BOM
-    except UnicodeDecodeError:
-        content = content_bytes.decode("latin-1")
-
-    # Parse CSV manually
-    import csv as csv_mod
-    reader = csv_mod.DictReader(StringIO(content))
-    try:
-        rows = list(reader)
-    except Exception as e:
-        raise HTTPException(400, f"Could not parse CSV: {e}")
-
-    if not rows:
-        raise HTTPException(400, "CSV file is empty or has no data rows.")
-
-    columns = list(rows[0].keys()) if rows else []
-    if not columns:
-        raise HTTPException(400, "CSV has no columns.")
-
-    # --- Data processing ---
-    col_data = {col: [row.get(col) for row in rows] for col in columns}
-
-    column_info = []
-    sensitive_cols = []
-
-    for col in columns:
-        vals = col_data[col]
-        non_empty = [v for v in vals if v is not None and str(v).strip() != ""]
-        null_count = len(vals) - len(non_empty)
-        null_pct = round(null_count / len(vals) * 100, 1) if vals else 0
-
-        is_sensitive = _is_sensitive(col)
-        if is_sensitive:
-            sensitive_cols.append(col)
-
-        col_info = {
-            "name": col,
-            "detected_type": _detect_type(vals),
-            "null_count": null_count,
-            "null_pct": null_pct,
-            "total": len(vals),
-            "is_sensitive": is_sensitive,
-        }
-        column_info.append(col_info)
-
-    # 1. Duplicate detection & removal
-    seen = set()
-    unique_rows = []
-    duplicate_count = 0
-    for row in rows:
-        key = tuple(row.get(c, "") for c in columns)
-        if key in seen:
-            duplicate_count += 1
-            if not remove_duplicates:
-                unique_rows.append(row)
-        else:
-            seen.add(key)
-            unique_rows.append(row)
-
-    # 2. NULL rows removal
-    cleaned_rows = []
-    null_rows_removed = 0
-    for row in unique_rows:
-        has_null = any(row.get(c) is None or str(row.get(c)).strip() == "" for c in columns)
-        if has_null:
-            null_rows_removed += 1
-            if not remove_nulls:
-                cleaned_rows.append(row)
-        else:
-            cleaned_rows.append(row)
-
-    rows_to_store = cleaned_rows if (cleaned_rows or not remove_nulls) else unique_rows
-    if not cleaned_rows and remove_nulls:
-        null_rows_removed = 0
-
-    table_name = _sanitize_table_name(file.filename, current_user.id)
-
     ensure_app_schema_is_current()
 
-    # --- Multi-file support: at most 5 files limit ---
+    # --- Check 5-file limit ---
     existing_query = db.query(CsvUpload).filter(CsvUpload.user_id == current_user.id)
     if workspace_id:
         existing_query = existing_query.filter(CsvUpload.workspace_id == workspace_id)
@@ -239,99 +173,241 @@ async def upload_csv(
         existing_query = existing_query.filter(CsvUpload.workspace_id.is_(None))
 
     existing_files = existing_query.all()
+    existing_by_name = {f.filename.lower(): f for f in existing_files}
 
-    # If file with same filename already exists, replace that specific one:
-    same_file = next((f for f in existing_files if f.filename.lower() == file.filename.lower()), None)
-    if same_file:
-        if same_file.table_name and same_file.table_name != "csv_uploads":
-            try:
-                with app_engine.begin() as conn:
-                    conn.execute(text(f'DROP TABLE IF EXISTS "{same_file.table_name}"'))
-            except Exception:
-                pass
-        db.delete(same_file)
-        db.commit()
-    elif len(existing_files) >= MAX_CSV_FILES:
+    new_count = sum(1 for f in upload_list if f.filename.lower() not in existing_by_name)
+    if len(existing_files) + new_count > MAX_CSV_FILES:
         raise HTTPException(
             400,
-            f"Upload limit reached: You can upload at most {MAX_CSV_FILES} files. "
-            "Please delete an existing file from Stored Files or View Schema to upload a new one."
+            f"Upload limit reached: You can store at most {MAX_CSV_FILES} files. "
+            f"You currently have {len(existing_files)} files stored and tried to add {new_count} new file(s)."
         )
 
-    # Collect other existing tables for cross-table Foreign Key detection
-    other_tables_meta = []
-    for other in existing_files:
-        if other != same_file and other.column_info:
+    processed_items = []
+
+    for f in upload_list:
+        if not f.filename.endswith(".csv"):
+            raise HTTPException(400, f"'{f.filename}' is not a CSV file. Only CSV files are accepted.")
+
+        content_bytes = await f.read()
+        if len(content_bytes) > 10 * 1024 * 1024:
+            raise HTTPException(413, f"File '{f.filename}' is too large. Maximum size is 10 MB per file.")
+
+        try:
+            content = content_bytes.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            content = content_bytes.decode("latin-1")
+
+        import csv as csv_mod
+        reader = csv_mod.DictReader(StringIO(content))
+        try:
+            rows = list(reader)
+        except Exception as e:
+            raise HTTPException(400, f"Could not parse '{f.filename}': {e}")
+
+        if not rows:
+            raise HTTPException(400, f"'{f.filename}' is empty or has no data rows.")
+
+        columns = list(rows[0].keys()) if rows else []
+        if not columns:
+            raise HTTPException(400, f"'{f.filename}' has no columns.")
+
+        col_data = {col: [row.get(col) for row in rows] for col in columns}
+        column_info = []
+        sensitive_cols = []
+
+        for col in columns:
+            vals = col_data[col]
+            non_empty = [v for v in vals if v is not None and str(v).strip() != ""]
+            null_count = len(vals) - len(non_empty)
+            null_pct = round(null_count / len(vals) * 100, 1) if vals else 0
+            is_sensitive = _is_sensitive(col)
+            if is_sensitive:
+                sensitive_cols.append(col)
+
+            column_info.append({
+                "name": col,
+                "detected_type": _detect_type(vals),
+                "null_count": null_count,
+                "null_pct": null_pct,
+                "total": len(vals),
+                "is_sensitive": is_sensitive,
+            })
+
+        # 1. Duplicate detection & removal
+        seen = set()
+        unique_rows = []
+        duplicate_count = 0
+        for row in rows:
+            key = tuple(row.get(c, "") for c in columns)
+            if key in seen:
+                duplicate_count += 1
+                if not remove_duplicates:
+                    unique_rows.append(row)
+            else:
+                seen.add(key)
+                unique_rows.append(row)
+
+        # 2. NULL rows removal
+        cleaned_rows = []
+        null_rows_removed = 0
+        for row in unique_rows:
+            has_null = any(row.get(c) is None or str(row.get(c)).strip() == "" for c in columns)
+            if has_null:
+                null_rows_removed += 1
+                if not remove_nulls:
+                    cleaned_rows.append(row)
+            else:
+                cleaned_rows.append(row)
+
+        rows_to_store = cleaned_rows if (cleaned_rows or not remove_nulls) else unique_rows
+        if not cleaned_rows and remove_nulls:
+            null_rows_removed = 0
+
+        # Replace previous file with same filename if any
+        same_past = existing_by_name.get(f.filename.lower())
+        if same_past:
+            if same_past.table_name and same_past.table_name != "csv_uploads":
+                try:
+                    with app_engine.begin() as conn:
+                        conn.execute(text(f'DROP TABLE IF EXISTS "{same_past.table_name}"'))
+                except Exception:
+                    pass
+            db.delete(same_past)
+            db.commit()
+
+        table_name = _sanitize_table_name(f.filename, current_user.id)
+        _create_and_populate_table(table_name, column_info, rows_to_store)
+
+        processed_items.append({
+            "filename": f.filename,
+            "table_name": table_name,
+            "column_info": column_info,
+            "columns": columns,
+            "sensitive_cols": sensitive_cols,
+            "original_rows": len(rows),
+            "rows_to_store": rows_to_store,
+            "null_rows_removed": null_rows_removed if remove_nulls else 0,
+            "duplicate_count": duplicate_count,
+            "duplicates_removed": duplicate_count if remove_duplicates else 0,
+        })
+
+    # Prepare metadata of other existing tables
+    all_other_meta = []
+    remaining_existing = db.query(CsvUpload).filter(
+        CsvUpload.user_id == current_user.id,
+        CsvUpload.workspace_id == workspace_id if workspace_id else CsvUpload.workspace_id.is_(None)
+    ).all()
+    for ex in remaining_existing:
+        if ex.column_info:
             try:
-                cols = json.loads(other.column_info)
-                other_tables_meta.append({
-                    "table_name": other.table_name,
-                    "filename": other.filename,
+                cols = json.loads(ex.column_info)
+                all_other_meta.append({
+                    "table_name": ex.table_name,
+                    "filename": ex.filename,
                     "columns": cols,
                     "primary_key": next((c["name"] for c in cols if c.get("is_primary_key") or c.get("tag") == "PK"), None),
                 })
             except Exception:
                 pass
 
-    # Store the cleaned data into the database
-    _create_and_populate_table(table_name, column_info, rows_to_store)
+    final_results = []
+    for item in processed_items:
+        t_name = item["table_name"]
+        col_info = item["column_info"]
 
-    # Judge Primary Key, Unique, and Foreign Key constraints by actual records, other tables, and AI
-    pk_name = None
-    reasoning = ""
-    try:
-        from app.sql.constraint_judge import judge_table_constraints
-        constraint_res = judge_table_constraints(table_name, column_info, other_tables=other_tables_meta)
-        column_info = constraint_res.get("columns", column_info)
-        pk_name = constraint_res.get("primary_key")
-        reasoning = constraint_res.get("reasoning", "")
-    except Exception:
-        pass
+        # Other tables context includes other files in this batch + existing files
+        others = [m for m in all_other_meta if m["table_name"] != t_name]
+        for other_item in processed_items:
+            if other_item["table_name"] != t_name:
+                others.append({
+                    "table_name": other_item["table_name"],
+                    "filename": other_item["filename"],
+                    "columns": other_item["column_info"],
+                    "primary_key": next((c["name"] for c in other_item["column_info"] if c.get("is_primary_key") or c.get("tag") == "PK"), None),
+                })
 
-    upload = CsvUpload(
-        user_id=current_user.id,
-        workspace_id=workspace_id,
-        filename=file.filename,
-        table_name=table_name,
-        row_count=len(rows_to_store),
-        column_info=json.dumps(column_info),
-        sensitive_columns=json.dumps(sensitive_cols),
-    )
-    db.add(upload)
-    db.commit()
-    db.refresh(upload)
+        pk_name = None
+        reasoning = ""
+        try:
+            from app.sql.constraint_judge import judge_table_constraints
+            constraint_res = judge_table_constraints(t_name, col_info, other_tables=others)
+            col_info = constraint_res.get("columns", col_info)
+            pk_name = constraint_res.get("primary_key")
+            reasoning = constraint_res.get("reasoning", "")
+        except Exception:
+            pass
+
+        upload = CsvUpload(
+            user_id=current_user.id,
+            workspace_id=workspace_id,
+            filename=item["filename"],
+            table_name=t_name,
+            row_count=len(item["rows_to_store"]),
+            column_info=json.dumps(col_info),
+            sensitive_columns=json.dumps(item["sensitive_cols"]),
+        )
+        db.add(upload)
+        db.commit()
+        db.refresh(upload)
+
+        sample_rows = []
+        for r in item["rows_to_store"][:5]:
+            safe_row = {}
+            for col in item["columns"]:
+                if col in item["sensitive_cols"]:
+                    safe_row[col] = "*** hidden ***"
+                else:
+                    safe_row[col] = r.get(col)
+            sample_rows.append(safe_row)
+
+        res_dict = {
+            "id": upload.id,
+            "filename": item["filename"],
+            "table_name": t_name,
+            "primary_key": pk_name,
+            "ai_constraint_reasoning": reasoning,
+            "original_rows": item["original_rows"],
+            "row_count": len(item["rows_to_store"]),
+            "null_rows_removed": item["null_rows_removed"],
+            "duplicate_count": item["duplicate_count"],
+            "duplicates_removed": item["duplicates_removed"],
+            "columns": col_info,
+            "sensitive_columns": item["sensitive_cols"],
+            "sample_rows": sample_rows,
+            "raw_sample_rows": item["rows_to_store"][:5],
+        }
+        final_results.append(res_dict)
 
     try:
         refresh_schema_cache()
     except Exception:
         pass
 
-    # Return preview (sensitive columns masked in sample data)
-    sample_rows = []
-    for row in rows_to_store[:5]:
-        safe_row = {}
-        for col in columns:
-            if col in sensitive_cols:
-                safe_row[col] = "*** hidden ***"
-            else:
-                safe_row[col] = row.get(col)
-        sample_rows.append(safe_row)
+    if len(final_results) == 1:
+        single = final_results[0]
+        single["batch"] = False
+        single["results"] = final_results
+        return single
 
+    first = final_results[0]
     return {
-        "id": upload.id,
-        "filename": file.filename,
-        "table_name": table_name,
-        "primary_key": pk_name,
-        "ai_constraint_reasoning": reasoning,
-        "original_rows": len(rows),
-        "row_count": len(rows_to_store),
-        "null_rows_removed": null_rows_removed if remove_nulls else 0,
-        "duplicate_count": duplicate_count,
-        "duplicates_removed": duplicate_count if remove_duplicates else 0,
-        "columns": column_info,
-        "sensitive_columns": sensitive_cols,
-        "sample_rows": sample_rows,
-        "raw_sample_rows": rows_to_store[:5],
+        "batch": True,
+        "id": first["id"],
+        "filename": ", ".join(r["filename"] for r in final_results),
+        "table_name": first["table_name"],
+        "primary_key": first["primary_key"],
+        "ai_constraint_reasoning": first["ai_constraint_reasoning"],
+        "original_rows": sum(r["original_rows"] for r in final_results),
+        "row_count": sum(r["row_count"] for r in final_results),
+        "null_rows_removed": sum(r["null_rows_removed"] for r in final_results),
+        "duplicate_count": sum(r["duplicate_count"] for r in final_results),
+        "duplicates_removed": sum(r["duplicates_removed"] for r in final_results),
+        "columns": first["columns"],
+        "sensitive_columns": first["sensitive_columns"],
+        "sample_rows": first["sample_rows"],
+        "raw_sample_rows": first["raw_sample_rows"],
+        "results": final_results,
     }
 
 

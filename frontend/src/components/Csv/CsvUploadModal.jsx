@@ -1,19 +1,43 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import { Upload, X, FileText, AlertTriangle, CheckCircle, EyeOff, Eye, ShieldCheck, Check, Trash2, Sparkles, Database, Filter, LayoutList, Key, Link2 } from "lucide-react";
+import {
+  Upload,
+  X,
+  FileText,
+  AlertTriangle,
+  CheckCircle,
+  EyeOff,
+  Eye,
+  ShieldCheck,
+  Check,
+  Trash2,
+  Sparkles,
+  Database,
+  Filter,
+  LayoutList,
+  Key,
+  Link2,
+  Plus,
+} from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { uploadCsv, updateSensitiveColumns, fetchCsvUploads, deleteCsvUpload } from "../../services/api";
+import {
+  uploadCsv,
+  updateSensitiveColumns,
+  fetchCsvUploads,
+  deleteCsvUpload,
+} from "../../services/api";
 
 export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null }) {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState("upload"); // "upload" | "stored"
   const [dragging, setDragging] = useState(false);
-  const [file, setFile] = useState(null);
+  const [selectedFiles, setSelectedFiles] = useState([]); // Array of File objects (up to 5)
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState(null);
+  const [batchResult, setBatchResult] = useState(null); // Backend response
+  const [activeResultIdx, setActiveResultIdx] = useState(0); // Index into batchResult.results
+  const [hiddenColsMap, setHiddenColsMap] = useState({}); // { [uploadId]: Set<string> }
   const [error, setError] = useState("");
   const [removeNulls, setRemoveNulls] = useState(true);
   const [removeDuplicates, setRemoveDuplicates] = useState(true);
-  const [hiddenColumns, setHiddenColumns] = useState(new Set());
   const [savingHidden, setSavingHidden] = useState(false);
   const [savedHidden, setSavedHidden] = useState(false);
   const [storedFiles, setStoredFiles] = useState([]);
@@ -27,7 +51,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
       const data = await fetchCsvUploads(workspaceId);
       setStoredFiles(data);
     } catch (err) {
-      console.error(err);
+      console.error("Failed to load stored CSV files:", err);
     } finally {
       setLoadingStored(false);
     }
@@ -37,28 +61,83 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
     loadStored();
   }, [loadStored]);
 
-  const handleFile = (f) => {
-    if (!f) return;
-    if (!f.name.endsWith(".csv")) {
-      setError("Please select a valid .csv file.");
-      return;
-    }
-    setFile(f);
+  const maxAllowedNew = Math.max(0, 5 - storedFiles.length);
+
+  // Add multiple files from file picker or drag-drop
+  const handleFilesAdded = (incomingList) => {
+    if (!incomingList || incomingList.length === 0) return;
     setError("");
-    setResult(null);
-    setHiddenColumns(new Set());
+
+    const validCsvs = [];
+    let hasNonCsv = false;
+
+    for (const f of incomingList) {
+      if (f.name.toLowerCase().endsWith(".csv")) {
+        validCsvs.push(f);
+      } else {
+        hasNonCsv = true;
+      }
+    }
+
+    if (hasNonCsv) {
+      setError("Some files were skipped: Only .csv files are supported.");
+    }
+
+    // Merge with currently selected files avoiding duplicate filenames
+    setSelectedFiles((prev) => {
+      const existingNames = new Set(prev.map((f) => f.name.toLowerCase()));
+      const toAdd = [];
+      for (const f of validCsvs) {
+        if (!existingNames.has(f.name.toLowerCase())) {
+          existingNames.add(f.name.toLowerCase());
+          toAdd.push(f);
+        }
+      }
+
+      const totalMerged = [...prev, ...toAdd];
+      if (storedFiles.length + totalMerged.length > 5) {
+        const allowedCount = Math.max(0, 5 - storedFiles.length);
+        setError(`You can upload at most ${allowedCount} more file(s). Maximum 5 files total can be stored.`);
+        return totalMerged.slice(0, allowedCount);
+      }
+      return totalMerged;
+    });
+
+    if (inputRef.current) {
+      inputRef.current.value = "";
+    }
+  };
+
+  const removeSelectedFile = (indexToRemove) => {
+    setSelectedFiles((prev) => prev.filter((_, idx) => idx !== indexToRemove));
+    setError("");
+  };
+
+  const clearAllSelected = () => {
+    setSelectedFiles([]);
+    setError("");
+    if (inputRef.current) inputRef.current.value = "";
   };
 
   const handleUpload = async () => {
-    if (!file) return;
+    if (selectedFiles.length === 0) return;
     setLoading(true);
     setError("");
     try {
-      const data = await uploadCsv(file, workspaceId, removeNulls, removeDuplicates);
-      setResult(data);
-      setHiddenColumns(new Set(data.sensitive_columns || []));
+      const data = await uploadCsv(selectedFiles, workspaceId, removeNulls, removeDuplicates);
+      setBatchResult(data);
+
+      // Initialize hidden columns map for all uploaded tables
+      const resultsList = data.results || [data];
+      const newMap = {};
+      resultsList.forEach((item) => {
+        newMap[item.id] = new Set(item.sensitive_columns || []);
+      });
+      setHiddenColsMap(newMap);
+      setActiveResultIdx(0);
+
       loadStored();
-      // Keep modal open so the user can review cleaning stats and configure column masking!
+      // Keep modal open so the user can review cleaning stats, PK/FK links, and configure column masking!
     } catch (e) {
       setError(e.message || "Upload failed.");
     } finally {
@@ -66,24 +145,29 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
     }
   };
 
+  const currentResultList = batchResult ? batchResult.results || [batchResult] : [];
+  const activeTable = currentResultList[activeResultIdx] || currentResultList[0] || null;
+
   const toggleColumnVisibility = (colName) => {
-    setHiddenColumns((prev) => {
-      const next = new Set(prev);
-      if (next.has(colName)) {
-        next.delete(colName);
+    if (!activeTable) return;
+    const tableId = activeTable.id;
+    setHiddenColsMap((prev) => {
+      const curSet = new Set(prev[tableId] || []);
+      if (curSet.has(colName)) {
+        curSet.delete(colName);
       } else {
-        next.add(colName);
+        curSet.add(colName);
       }
-      return next;
+      return { ...prev, [tableId]: curSet };
     });
   };
 
   const handleSaveVisibility = async () => {
-    if (!result?.id) return;
+    if (!activeTable?.id) return;
     setSavingHidden(true);
     try {
-      const list = Array.from(hiddenColumns);
-      await updateSensitiveColumns(result.id, list);
+      const list = Array.from(hiddenColsMap[activeTable.id] || []);
+      await updateSensitiveColumns(activeTable.id, list);
       setSavedHidden(true);
       setTimeout(() => setSavedHidden(false), 2500);
     } catch (err) {
@@ -94,15 +178,19 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
   };
 
   const handleFinish = async (targetRoute = null) => {
-    if (result?.id) {
-      try {
-        const list = Array.from(hiddenColumns);
-        await updateSensitiveColumns(result.id, list);
-      } catch (err) {
-        console.error("Auto-saving column visibility error:", err);
+    // Auto-save any modified visibility preferences across all tables
+    if (currentResultList.length > 0) {
+      for (const item of currentResultList) {
+        if (hiddenColsMap[item.id]) {
+          try {
+            await updateSensitiveColumns(item.id, Array.from(hiddenColsMap[item.id]));
+          } catch (err) {
+            console.error("Auto-saving column visibility error:", err);
+          }
+        }
       }
     }
-    if (onSuccess) onSuccess(result);
+    if (onSuccess) onSuccess(batchResult);
     onClose();
     if (targetRoute) {
       navigate(targetRoute);
@@ -114,9 +202,15 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
     setDeletingId(uploadId);
     try {
       await deleteCsvUpload(uploadId);
-      if (result?.id === uploadId) {
-        setResult(null);
-        setFile(null);
+      if (batchResult) {
+        const remaining = currentResultList.filter((r) => r.id !== uploadId);
+        if (remaining.length === 0) {
+          setBatchResult(null);
+          setSelectedFiles([]);
+        } else {
+          setBatchResult({ ...batchResult, results: remaining });
+          setActiveResultIdx(0);
+        }
       }
       loadStored();
       if (onSuccess) onSuccess(null);
@@ -137,7 +231,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
     return "text-slate-600 bg-slate-100";
   };
 
-  const isLimitReached = storedFiles.length >= 5 && !storedFiles.some((f) => f.filename.toLowerCase() === file?.name?.toLowerCase());
+  const isLimitReached = storedFiles.length >= 5;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
@@ -145,35 +239,48 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
         <button
           onClick={onClose}
           className="absolute right-4 top-4 rounded-full p-1.5 text-slate-400 hover:bg-slate-100"
+          title="Close modal"
         >
           <X size={18} />
         </button>
 
         {/* Header with Navigation Tabs */}
         <div className="mb-4">
-          <h2 className="text-lg font-semibold text-slate-800">CSV Data Management</h2>
-          <p className="text-xs text-slate-500">
-            Upload up to 5 CSV files into the system to explore schemas, detect Primary Keys, and link Foreign Keys.
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-semibold text-slate-800">CSV Data Management</h2>
+            <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700 border border-brand-200">
+              Up to 5 Files
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Upload up to 5 CSV files into the system to explore schemas, detect Primary Keys, and link Foreign Keys across tables.
           </p>
 
           <div className="mt-3 flex gap-1 rounded-xl bg-slate-100 p-1">
             <button
               onClick={() => setActiveTab("upload")}
-              className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition-colors ${activeTab === "upload" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
-                }`}
+              className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition-colors ${
+                activeTab === "upload"
+                  ? "bg-white text-slate-800 shadow-sm"
+                  : "text-slate-500 hover:text-slate-700"
+              }`}
             >
-              Upload & Clean File
+              Upload & Clean Files {selectedFiles.length > 0 && `(${selectedFiles.length} selected)`}
             </button>
             <button
               onClick={() => setActiveTab("stored")}
-              className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition-colors ${activeTab === "stored" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
-                }`}
+              className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition-colors ${
+                activeTab === "stored"
+                  ? "bg-white text-slate-800 shadow-sm"
+                  : "text-slate-500 hover:text-slate-700"
+              }`}
             >
               Stored Files in System ({storedFiles.length}/5)
             </button>
           </div>
         </div>
 
+        {/* Stored Files Tab */}
         {activeTab === "stored" && (
           <div className="space-y-3">
             {loadingStored ? (
@@ -187,13 +294,16 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                   onClick={() => setActiveTab("upload")}
                   className="mt-3 rounded-lg bg-brand-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
                 >
-                  Upload File Now
+                  Upload Files Now
                 </button>
               </div>
             ) : (
               <div className="space-y-2">
                 {storedFiles.map((f) => (
-                  <div key={f.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+                  <div
+                    key={f.id}
+                    className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"
+                  >
                     <div className="flex items-center gap-3">
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-indigo-500 text-white">
                         <FileText size={18} />
@@ -237,7 +347,8 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
           </div>
         )}
 
-        {activeTab === "upload" && !result && (
+        {/* Upload & Clean Files Tab - Before Upload */}
+        {activeTab === "upload" && !batchResult && (
           <>
             {isLimitReached && (
               <div className="mb-3 flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
@@ -255,40 +366,125 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
               </div>
             )}
 
-            {/* Drop zone */}
+            {/* Drop zone supporting multiple files */}
             <div
-              onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
               onDragLeave={() => setDragging(false)}
               onDrop={(e) => {
                 e.preventDefault();
                 setDragging(false);
-                handleFile(e.dataTransfer.files[0]);
+                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                  handleFilesAdded(Array.from(e.dataTransfer.files));
+                }
               }}
-              onClick={() => inputRef.current?.click()}
-              className={`flex cursor-pointer flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed p-8 transition-colors ${dragging ? "border-brand-500 bg-brand-50" : "border-slate-300 hover:border-brand-400 hover:bg-slate-50"
-                }`}
+              onClick={() => {
+                if (selectedFiles.length < maxAllowedNew) {
+                  inputRef.current?.click();
+                }
+              }}
+              className={`flex cursor-pointer flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed p-7 transition-colors ${
+                dragging
+                  ? "border-brand-500 bg-brand-50"
+                  : selectedFiles.length > 0
+                  ? "border-brand-300 bg-brand-50/20 hover:border-brand-400"
+                  : "border-slate-300 hover:border-brand-400 hover:bg-slate-50"
+              }`}
             >
-              <Upload size={32} className="text-slate-400" />
-              <p className="text-sm font-medium text-slate-700">
-                {file ? file.name : "Drag & drop a CSV file here, or click to browse"}
-              </p>
-              {file ? (
-                <span className="flex items-center gap-1 text-xs text-brand-600 font-semibold">
-                  <FileText size={13} /> {(file.size / 1024).toFixed(1)} KB
-                </span>
-              ) : (
-                <p className="text-xs text-slate-400">Accepts standard .csv files up to 10 MB (up to 5 files)</p>
-              )}
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand-600">
+                <Upload size={24} />
+              </div>
+
+              <div className="text-center">
+                <p className="text-sm font-semibold text-slate-800">
+                  Drag & drop up to 5 CSV files here, or <span className="text-brand-600 underline">browse</span>
+                </p>
+                <p className="text-xs text-slate-400 mt-1">
+                  Upload multiple CSVs simultaneously (e.g. customers.csv, orders.csv) to link foreign keys. Max 10MB each.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 text-[11px] font-medium text-slate-500">
+                <span>Stored: {storedFiles.length}/5</span>
+                <span>•</span>
+                <span>Can add: {maxAllowedNew} more file(s)</span>
+              </div>
+
+              {/* Hidden file input with 'multiple' enabled */}
               <input
                 ref={inputRef}
                 type="file"
+                multiple
                 accept=".csv"
                 className="hidden"
-                onChange={(e) => handleFile(e.target.files[0])}
+                onChange={(e) => {
+                  if (e.target.files && e.target.files.length > 0) {
+                    handleFilesAdded(Array.from(e.target.files));
+                  }
+                }}
               />
             </div>
 
-            {/* Cleaning Options */}
+            {/* List of Selected Files Ready to Upload */}
+            {selectedFiles.length > 0 && (
+              <div className="mt-4 space-y-2 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                  <span className="flex items-center gap-1.5">
+                    <CheckCircle size={14} className="text-emerald-600" />
+                    Selected Files Ready to Upload ({selectedFiles.length} of {maxAllowedNew} max allowed)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {selectedFiles.length < maxAllowedNew && (
+                      <button
+                        type="button"
+                        onClick={() => inputRef.current?.click()}
+                        className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-brand-700 hover:bg-brand-50"
+                      >
+                        <Plus size={12} /> Add More
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={clearAllSelected}
+                      className="rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:text-red-500"
+                    >
+                      Clear All
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  {selectedFiles.map((f, idx) => (
+                    <div
+                      key={`${f.name}-${idx}`}
+                      className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs shadow-xs"
+                    >
+                      <div className="flex items-center gap-2 overflow-hidden pr-2">
+                        <FileText size={15} className="shrink-0 text-brand-600" />
+                        <div className="truncate">
+                          <p className="font-semibold text-slate-800 truncate" title={f.name}>
+                            {f.name}
+                          </p>
+                          <p className="text-[10px] text-slate-400">{(f.size / 1024).toFixed(1)} KB</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeSelectedFile(idx)}
+                        className="shrink-0 rounded-full p-1 text-slate-400 hover:bg-red-50 hover:text-red-500"
+                        title="Remove file"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Automated Data Cleaning Options */}
             <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2">
               <p className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
                 <Filter size={13} className="text-brand-600" /> Automated Data Cleaning Options
@@ -323,11 +519,11 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
 
             {error && (
               <p className="mt-3 flex items-center gap-1.5 text-xs text-red-600">
-                <AlertTriangle size={14} /> {error}
+                <AlertTriangle size={14} className="shrink-0" /> {error}
               </p>
             )}
 
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="mt-5 flex justify-end gap-2">
               <button
                 onClick={onClose}
                 className="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100"
@@ -336,39 +532,79 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
               </button>
               <button
                 onClick={handleUpload}
-                disabled={!file || loading || isLimitReached}
+                disabled={selectedFiles.length === 0 || loading || isLimitReached}
                 className="rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
               >
-                {loading ? "Cleaning & Storing Data…" : "Upload & Store in System"}
+                {loading
+                  ? `Cleaning & Storing ${selectedFiles.length} File${selectedFiles.length !== 1 ? "s" : ""}…`
+                  : `Upload & Store ${selectedFiles.length || ""} File${selectedFiles.length !== 1 ? "s" : ""} in System`}
               </button>
             </div>
           </>
         )}
 
-        {activeTab === "upload" && result && (
+        {/* Upload Review Screen with Table Selector, PK/FK Badges & Masking */}
+        {activeTab === "upload" && batchResult && activeTable && (
           <div className="space-y-4">
+            {/* Multiple Files Tab Selector if > 1 file uploaded */}
+            {currentResultList.length > 1 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-slate-700">
+                    Uploaded Tables ({currentResultList.length} files processed):
+                  </p>
+                  <span className="text-[11px] text-slate-400">Switch tabs to configure each table</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1.5">
+                  {currentResultList.map((res, idx) => (
+                    <button
+                      key={res.id}
+                      onClick={() => setActiveResultIdx(idx)}
+                      className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
+                        activeResultIdx === idx
+                          ? "bg-white text-brand-700 shadow-sm border border-slate-200 font-bold"
+                          : "text-slate-600 hover:bg-white/60 hover:text-slate-900"
+                      }`}
+                    >
+                      <FileText size={13} className={activeResultIdx === idx ? "text-brand-600" : "text-slate-400"} />
+                      <span>{res.filename}</span>
+                      <span className="rounded bg-slate-100 px-1 py-0.2 font-mono text-[10px] text-slate-500">
+                        {res.table_name}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Success Banner with Query & Delete Actions */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50/70 p-4">
               <div className="flex items-start gap-2.5">
                 <CheckCircle size={20} className="mt-0.5 shrink-0 text-emerald-600" />
                 <div>
                   <h3 className="text-sm font-semibold text-emerald-950">
-                    Data Stored in System as Table <code className="rounded bg-emerald-200/60 px-1 py-0.5 font-mono text-xs">{result.table_name}</code>
+                    Stored as Table <code className="rounded bg-emerald-200/60 px-1 py-0.5 font-mono text-xs">{activeTable.table_name}</code>
+                    <span className="ml-2 font-normal text-emerald-800 text-xs">({activeTable.filename})</span>
                   </h3>
                   <p className="text-xs text-emerald-800 mt-0.5">
-                    {result.row_count} clean rows ready for natural-language queries.
+                    {activeTable.row_count} clean rows ready for natural-language queries.
+                    {activeTable.primary_key && (
+                      <span className="ml-2 font-semibold text-emerald-900">
+                        Primary Key: {activeTable.primary_key}
+                      </span>
+                    )}
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
-                  onClick={() => handleStartQuerying(result.table_name)}
+                  onClick={() => handleStartQuerying(activeTable.table_name)}
                   className="flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800"
                 >
                   <Sparkles size={14} /> Query with AI
                 </button>
                 <button
-                  onClick={() => handleDeleteFile(result.id)}
+                  onClick={() => handleDeleteFile(activeTable.id)}
                   className="flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
                 >
                   <Trash2 size={13} /> Delete File
@@ -379,47 +615,75 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
             {/* Cleaning Statistics Grid */}
             <div className="grid grid-cols-4 gap-2 text-center text-xs">
               <div className="rounded-xl border border-slate-200 bg-white p-2.5">
-                <p className="text-lg font-bold text-slate-800">{result.original_rows || result.row_count}</p>
+                <p className="text-lg font-bold text-slate-800">{activeTable.original_rows || activeTable.row_count}</p>
                 <p className="text-[11px] text-slate-400">Original Rows</p>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-2.5">
-                <p className="text-lg font-bold text-brand-600">{result.row_count}</p>
+                <p className="text-lg font-bold text-brand-600">{activeTable.row_count}</p>
                 <p className="text-[11px] text-slate-400">Clean Stored Rows</p>
               </div>
-              <div className={`rounded-xl border p-2.5 ${result.null_rows_removed > 0 ? "border-amber-200 bg-amber-50/50" : "border-slate-200 bg-white"}`}>
-                <p className="text-lg font-bold text-amber-700">{result.null_rows_removed || 0}</p>
+              <div
+                className={`rounded-xl border p-2.5 ${
+                  activeTable.null_rows_removed > 0 ? "border-amber-200 bg-amber-50/50" : "border-slate-200 bg-white"
+                }`}
+              >
+                <p className="text-lg font-bold text-amber-700">{activeTable.null_rows_removed || 0}</p>
                 <p className="text-[11px] text-slate-400">NULL Rows Removed</p>
               </div>
-              <div className={`rounded-xl border p-2.5 ${result.duplicates_removed > 0 ? "border-amber-200 bg-amber-50/50" : "border-slate-200 bg-white"}`}>
-                <p className="text-lg font-bold text-amber-700">{result.duplicates_removed || 0}</p>
+              <div
+                className={`rounded-xl border p-2.5 ${
+                  activeTable.duplicates_removed > 0 ? "border-amber-200 bg-amber-50/50" : "border-slate-200 bg-white"
+                }`}
+              >
+                <p className="text-lg font-bold text-amber-700">{activeTable.duplicates_removed || 0}</p>
                 <p className="text-[11px] text-slate-400">Duplicates Removed</p>
               </div>
             </div>
 
-            {/* Admin Column Hiding Banner */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 text-xs text-amber-900">
-              <div className="flex items-start gap-2.5">
-                <ShieldCheck size={18} className="mt-0.5 shrink-0 text-amber-700" />
+            {/* Foreign Key / Relationship Indicator Banner */}
+            {activeTable.columns.some((c) => c.is_foreign_key || c.tag === "FK") && (
+              <div className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/60 p-3 text-xs text-blue-900">
+                <Link2 size={16} className="text-blue-600 shrink-0" />
                 <div>
-                  <p className="font-semibold text-amber-950">
-                    Admin Visibility Control ({hiddenColumns.size} column{hiddenColumns.size !== 1 ? "s" : ""} masked)
-                  </p>
-                  <p className="mt-0.5 text-amber-800">
-                    Click any column below to mark or unmark it as hidden. Hidden columns will be masked as <code className="rounded bg-amber-200/60 px-1 py-0.5 font-mono text-[10px]">*** hidden ***</code> in results.
-                  </p>
+                  <span className="font-semibold">Foreign Key Link Detected: </span>
+                  {activeTable.columns
+                    .filter((c) => c.is_foreign_key || c.tag === "FK")
+                    .map((c) => `${c.name}${c.references_table ? ` → ${c.references_table}` : ""}`)
+                    .join(", ")}
                 </div>
               </div>
-              <button
-                onClick={handleSaveVisibility}
-                disabled={savingHidden}
-                className="shrink-0 flex items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50"
-              >
-                {savedHidden ? <Check size={13} /> : <ShieldCheck size={13} />}
-                {savingHidden ? "Saving…" : savedHidden ? "Saved!" : "Save Visibility"}
-              </button>
-            </div>
+            )}
 
-            {/* Column analysis with Admin visibility toggles */}
+            {/* Admin Column Hiding Banner */}
+            {(() => {
+              const currentHidden = hiddenColsMap[activeTable.id] || new Set();
+              return (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 text-xs text-amber-900">
+                  <div className="flex items-start gap-2.5">
+                    <ShieldCheck size={18} className="mt-0.5 shrink-0 text-amber-700" />
+                    <div>
+                      <p className="font-semibold text-amber-950">
+                        Admin Visibility Control ({currentHidden.size} column{currentHidden.size !== 1 ? "s" : ""} masked)
+                      </p>
+                      <p className="mt-0.5 text-amber-800">
+                        Click any column below to mark or unmark it as hidden. Hidden columns will be masked as{" "}
+                        <code className="rounded bg-amber-200/60 px-1 py-0.5 font-mono text-[10px]">*** hidden ***</code> in results.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={handleSaveVisibility}
+                    disabled={savingHidden}
+                    className="shrink-0 flex items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50"
+                  >
+                    {savedHidden ? <Check size={13} /> : <ShieldCheck size={13} />}
+                    {savingHidden ? "Saving…" : savedHidden ? "Saved!" : "Save Visibility"}
+                  </button>
+                </div>
+              );
+            })()}
+
+            {/* Column Analysis with Admin Visibility Toggles */}
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-slate-700">Column Analysis & Masking Configuration</h3>
@@ -437,34 +701,40 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                     </tr>
                   </thead>
                   <tbody>
-                    {result.columns.map((col) => {
-                      const isHidden = hiddenColumns.has(col.name);
+                    {activeTable.columns.map((col) => {
+                      const currentHidden = hiddenColsMap[activeTable.id] || new Set();
+                      const isHidden = currentHidden.has(col.name);
+                      const isPk = col.is_primary_key || col.tag === "PK";
+                      const isFk = col.is_foreign_key || col.tag === "FK";
                       return (
                         <tr key={col.name} className="border-t border-slate-100 hover:bg-slate-50/50">
                           <td className="px-3 py-2.5 font-medium text-slate-700">
-                              <span className="inline-flex items-center gap-1.5 flex-wrap">
-                                <span className={(col.is_primary_key || col.tag === "PK") ? "font-bold text-slate-900" : ""}>{col.name}</span>
-                                {(col.is_primary_key || col.tag === "PK") && (
-                                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
-                                    <Key size={10} /> PK
-                                  </span>
-                                )}
-                                {col.is_unique && !col.is_primary_key && col.tag !== "PK" && (
-                                  <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-700">
-                                    UNIQUE
-                                  </span>
-                                )}
-                                {(col.is_foreign_key || col.tag === "FK") && (
-                                  <span className="inline-flex items-center gap-0.5 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-700">
-                                    <Link2 size={10} /> FK
-                                  </span>
-                                )}
-                                {isHidden && (
-                                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
-                                    Masked
-                                  </span>
-                                )}
-                              </span>
+                            <span className="inline-flex items-center gap-1.5 flex-wrap">
+                              <span className={isPk ? "font-bold text-slate-900" : ""}>{col.name}</span>
+                              {isPk && (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                  <Key size={10} /> PK
+                                </span>
+                              )}
+                              {col.is_unique && !isPk && (
+                                <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-700">
+                                  UNIQUE
+                                </span>
+                              )}
+                              {isFk && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-700"
+                                  title={col.references_table ? `References ${col.references_table}` : "Foreign Key"}
+                                >
+                                  <Link2 size={10} /> FK{col.references_table ? ` → ${col.references_table}` : ""}
+                                </span>
+                              )}
+                              {isHidden && (
+                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                                  Masked
+                                </span>
+                              )}
+                            </span>
                           </td>
                           <td className="px-3 py-2.5">
                             <span className={`rounded px-1.5 py-0.5 text-xs font-mono ${typeColor(col.detected_type)}`}>
@@ -481,10 +751,11 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                             <button
                               type="button"
                               onClick={() => toggleColumnVisibility(col.name)}
-                              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all ${isHidden
+                              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all ${
+                                isHidden
                                   ? "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100"
                                   : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
-                                }`}
+                              }`}
                             >
                               {isHidden ? <EyeOff size={13} className="text-amber-600" /> : <Eye size={13} className="text-slate-400" />}
                               {isHidden ? "Hidden (Masked in Results)" : "Visible (Shown in Results)"}
@@ -499,20 +770,26 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
             </div>
 
             {/* Live Data Preview */}
-            {result.columns.length > 0 && (
+            {activeTable.columns.length > 0 && (
               <div>
                 <div className="mb-2 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-slate-700">Live Result Preview (Stored clean data)</h3>
+                  <h3 className="text-sm font-semibold text-slate-700">Live Result Preview ({activeTable.filename})</h3>
                   <span className="text-[11px] text-slate-400">Updates live when toggling column visibility above</span>
                 </div>
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
                   <table className="w-full text-xs">
                     <thead className="bg-slate-50">
                       <tr>
-                        {result.columns.map((c) => {
-                          const isHidden = hiddenColumns.has(c.name);
+                        {activeTable.columns.map((c) => {
+                          const currentHidden = hiddenColsMap[activeTable.id] || new Set();
+                          const isHidden = currentHidden.has(c.name);
                           return (
-                            <th key={c.name} className={`px-3 py-2 text-left font-medium ${isHidden ? "text-amber-700 bg-amber-50/50" : "text-slate-600"}`}>
+                            <th
+                              key={c.name}
+                              className={`px-3 py-2 text-left font-medium ${
+                                isHidden ? "text-amber-700 bg-amber-50/50" : "text-slate-600"
+                              }`}
+                            >
                               {c.name} {isHidden && "🔒"}
                             </th>
                           );
@@ -520,10 +797,11 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                       </tr>
                     </thead>
                     <tbody>
-                      {(result.raw_sample_rows || result.sample_rows).map((row, i) => (
+                      {(activeTable.raw_sample_rows || activeTable.sample_rows || []).map((row, i) => (
                         <tr key={i} className="border-t border-slate-100">
-                          {result.columns.map((c) => {
-                            const isHidden = hiddenColumns.has(c.name);
+                          {activeTable.columns.map((c) => {
+                            const currentHidden = hiddenColsMap[activeTable.id] || new Set();
+                            const isHidden = currentHidden.has(c.name);
                             const val = row[c.name];
                             return (
                               <td key={c.name} className={`px-3 py-2 ${isHidden ? "bg-amber-50/20" : ""}`}>
@@ -547,12 +825,17 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
               </div>
             )}
 
+            {/* Modal Bottom Actions */}
             <div className="flex justify-between pt-2 gap-2">
               <button
-                onClick={() => { setResult(null); setFile(null); setHiddenColumns(new Set()); }}
+                onClick={() => {
+                  setBatchResult(null);
+                  setSelectedFiles([]);
+                  setHiddenColsMap({});
+                }}
                 className="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100"
               >
-                Upload Another File
+                Upload More Files
               </button>
               <div className="flex gap-2">
                 <button
