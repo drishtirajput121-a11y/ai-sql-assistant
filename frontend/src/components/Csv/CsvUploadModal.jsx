@@ -58,7 +58,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
       setResult(data);
       setHiddenColumns(new Set(data.sensitive_columns || []));
       loadStored();
-      if (onSuccess) onSuccess(data);
+      // Keep modal open so the user can review cleaning stats and configure column masking!
     } catch (e) {
       setError(e.message || "Upload failed.");
     } finally {
@@ -93,6 +93,22 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
     }
   };
 
+  const handleFinish = async (targetRoute = null) => {
+    if (result?.id) {
+      try {
+        const list = Array.from(hiddenColumns);
+        await updateSensitiveColumns(result.id, list);
+      } catch (err) {
+        console.error("Auto-saving column visibility error:", err);
+      }
+    }
+    if (onSuccess) onSuccess(result);
+    onClose();
+    if (targetRoute) {
+      navigate(targetRoute);
+    }
+  };
+
   const handleDeleteFile = async (uploadId) => {
     if (!confirm("Are you sure you want to permanently delete this file and remove its table from the system database?")) return;
     setDeletingId(uploadId);
@@ -103,6 +119,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
         setFile(null);
       }
       loadStored();
+      if (onSuccess) onSuccess(null);
     } catch (err) {
       alert(err.message || "Failed to delete file");
     } finally {
@@ -110,9 +127,8 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
     }
   };
 
-  const handleStartQuerying = (tableName) => {
-    onClose();
-    navigate("/new-query");
+  const handleStartQuerying = async (tableName) => {
+    await handleFinish("/new-query");
   };
 
   const typeColor = (t) => {
@@ -517,21 +533,14 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
               </button>
               <div className="flex gap-2">
                 <button
-                  onClick={() => {
-                    onClose();
-                    if (onSuccess) onSuccess(result);
-                    navigate("/database-schema");
-                  }}
+                  onClick={() => handleFinish("/database-schema")}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-100"
                 >
                   <LayoutList size={15} />
                   View Schema
                 </button>
                 <button
-                  onClick={() => {
-                    onClose();
-                    if (onSuccess) onSuccess(result);
-                  }}
+                  onClick={() => handleFinish()}
                   className="rounded-lg bg-brand-600 px-5 py-2 text-sm font-medium text-white hover:bg-brand-700"
                 >
                   Done
