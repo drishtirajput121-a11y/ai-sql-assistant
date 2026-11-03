@@ -8,14 +8,8 @@
 #   TARGET_DATABASE_URL   — Neon read-only connection string
 #   APP_DATABASE_URL      — Neon app DB connection string  (see NOTE below)
 #   OPENROUTER_API_KEY    — your OpenRouter key
-#   JWT_SECRET_KEY        — random 48-char string (python -c "import secrets; print(secrets.token_urlsafe(48))")
+#   JWT_SECRET_KEY        — random 48-char string
 #   FRONTEND_ORIGIN       — your Vercel URL, e.g. https://your-app.vercel.app
-#
-# NOTE on APP_DATABASE_URL:
-#   Render's free tier does NOT provide persistent disk storage — a SQLite
-#   app_data.db will be wiped on every redeploy.  Point APP_DATABASE_URL at a
-#   second Neon database (the free Neon tier gives you one project / branch for
-#   free) so users, workspaces, and CSV upload history are never lost.
 
 services:
   - type: web
@@ -26,7 +20,8 @@ services:
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
-      # Non-secret defaults — override in the dashboard if you need different values
+      - key: PYTHON_VERSION
+        value: 3.11.9
       - key: LLM_MODEL
         value: openai/gpt-4o-mini
       - key: MAX_ROWS_RETURNED
