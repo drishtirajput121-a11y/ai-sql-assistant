@@ -12,6 +12,7 @@ function TableNode({ table, inWorkspace, onDelete, deleting }) {
 
   const pkCol = table.columns?.find((c) => c.tag === "PK" || c.is_primary_key);
   const uqCount = table.columns?.filter((c) => c.tag === "UNIQUE" || (c.is_unique && !c.is_primary_key)).length || 0;
+  const fkCount = table.columns?.filter((c) => c.tag === "FK" || c.is_foreign_key).length || 0;
 
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-surface shadow-sm transition-all hover:shadow-md">
@@ -44,11 +45,16 @@ function TableNode({ table, inWorkspace, onDelete, deleting }) {
                 {uqCount} Unique
               </span>
             )}
+            {fkCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-700">
+                <Link2 size={10} /> {fkCount} FK
+              </span>
+            )}
           </div>
           <p className="mt-0.5 text-xs text-slate-400">
             {table.columns.length} columns {table.row_count != null && `· ${table.row_count} rows`}
             {table.display_name && table.display_name !== table.name && ` (table: ${table.name})`}
-            {inWorkspace && table.uploaded_at && ` · uploaded ${new Date(table.uploaded_at).toLocaleDateString()}`}
+            {table.uploaded_at && ` · uploaded ${new Date(table.uploaded_at).toLocaleDateString()}`}
           </p>
         </div>
         {open ? <ChevronDown size={16} className="text-slate-400" /> : <ChevronRight size={16} className="text-slate-400" />}
@@ -98,8 +104,11 @@ function TableNode({ table, inWorkspace, onDelete, deleting }) {
                           <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-700">UNIQUE</span>
                         )}
                         {isFk && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-700">
-                            <Link2 size={10} /> FK
+                          <span
+                            title={col.references_table ? `Foreign Key referencing ${col.references_table}.${col.references_column || 'id'}` : "Foreign Key"}
+                            className="inline-flex items-center gap-0.5 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-700"
+                          >
+                            <Link2 size={10} /> FK{col.references_table ? ` → ${col.references_table}` : ""}
                           </span>
                         )}
                         {isNn && !isPk && (
@@ -126,15 +135,15 @@ function TableNode({ table, inWorkspace, onDelete, deleting }) {
             </tbody>
           </table>
 
-          {inWorkspace && table.is_mine && onDelete && (
-            <div className="flex justify-end">
+          {table.is_mine !== false && onDelete && (
+            <div className="flex justify-end pt-1">
               <button
                 onClick={() => onDelete(table)}
                 disabled={deleting}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 shadow-sm hover:border-red-300 hover:bg-red-50 disabled:opacity-50"
               >
                 <Trash2 size={13} />
-                {deleting ? "Deleting…" : "Remove my file from workspace"}
+                {deleting ? "Deleting…" : "Delete this file"}
               </button>
             </div>
           )}
@@ -144,12 +153,6 @@ function TableNode({ table, inWorkspace, onDelete, deleting }) {
   );
 }
 
-/**
- * View Schema page.
- *  - Default: the schema of YOUR latest uploaded CSV.
- *  - With ?workspace=<id> (or via the "Viewing" dropdown): the schema of every file shared in
- *    that workspace, whoever uploaded it. Any member can see it, including viewers.
- */
 export default function DatabaseSchemaPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -221,17 +224,19 @@ export default function DatabaseSchemaPage() {
         t.columns?.some((c) => c.name.toLowerCase().includes(term))
     ) || [];
 
-  const hasFiles = schema?.is_uploaded_file === true;
+  const hasFiles = schema?.is_uploaded_file === true && schema?.tables?.length > 0;
+  const fileCount = schema?.tables?.length || 0;
   const wsInfo = schema?.workspace;
-  const canUploadToWorkspace = inWorkspace && wsInfo?.role === "admin"; // only workspace admins upload
+  const canUploadToWorkspace = inWorkspace && wsInfo?.role === "admin";
+  const canUploadMore = (!inWorkspace && fileCount < 5) || (canUploadToWorkspace && fileCount < 5);
 
   const subtitle = hasFiles
     ? inWorkspace
-      ? `${wsInfo?.name || "Workspace"} · ${schema.tables.length} shared file${schema.tables.length === 1 ? "" : "s"} · ${schema.row_count || 0} rows`
-      : `${schema.filename} · ${schema.tables.length} table · ${schema.row_count || 0} rows`
+      ? `${wsInfo?.name || "Workspace"} · ${fileCount} shared file${fileCount === 1 ? "" : "s"} (${fileCount}/5) · ${schema.row_count || 0} rows`
+      : `${fileCount} uploaded file${fileCount === 1 ? "" : "s"} (${fileCount}/5 limit) · ${schema.row_count || 0} total rows`
     : inWorkspace
       ? "The workspace admin hasn't uploaded a file yet"
-      : "Upload a CSV file to see its schema here";
+      : "Upload up to 5 CSV files to see schemas and cross-table Foreign Keys";
 
   return (
     <div className="scrollbar-thin flex-1 overflow-y-auto p-4 sm:p-6">
@@ -246,7 +251,7 @@ export default function DatabaseSchemaPage() {
               <h1 className="text-xl font-bold text-slate-800">View Schema</h1>
               {hasFiles && (
                 <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-                  {inWorkspace ? "Shared" : "File Active"}
+                  {inWorkspace ? "Shared" : `${fileCount}/5 Files Active`}
                 </span>
               )}
             </div>
@@ -264,7 +269,7 @@ export default function DatabaseSchemaPage() {
                 onChange={(e) => chooseSource(e.target.value)}
                 className="bg-transparent text-sm font-medium text-slate-700 focus:outline-none"
               >
-                <option value="">My uploaded file</option>
+                <option value="">My uploaded files</option>
                 {workspaces.map((w) => (
                   <option key={w.id} value={w.id}>
                     Workspace: {w.name} ({w.role})
@@ -274,15 +279,21 @@ export default function DatabaseSchemaPage() {
             </label>
           )}
 
-          {/* Personal view: Upload only while there's no file. Workspace view: only the admin uploads; everyone else just sees the schema. */}
-          {((!inWorkspace && !hasFiles) || canUploadToWorkspace) && (
+          {/* Upload Button (Up to 5 files allowed) */}
+          {canUploadMore && (
             <button
               onClick={() => setShowUploadModal(true)}
               className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-brand-600 to-indigo-500 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition-all hover:opacity-90"
             >
               <Upload size={15} />
-              {inWorkspace ? "Upload CSV to workspace" : "Upload CSV"}
+              {inWorkspace ? "Upload CSV to workspace" : `Upload CSV (${fileCount}/5)`}
             </button>
+          )}
+
+          {!canUploadMore && hasFiles && (
+            <span className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-500">
+              5/5 Files Uploaded (Limit reached)
+            </span>
           )}
 
           {hasFiles && (
@@ -305,7 +316,7 @@ export default function DatabaseSchemaPage() {
         </div>
       )}
 
-      {/* Error (for example: you are not a member of that workspace) */}
+      {/* Error */}
       {!loading && error && (
         <div className="mx-auto max-w-md rounded-xl border border-red-200 bg-red-50 p-4 text-center text-sm text-red-700">
           <Lock size={18} className="mx-auto mb-1" />
@@ -320,14 +331,14 @@ export default function DatabaseSchemaPage() {
             <FileSpreadsheet size={38} className="text-slate-300" />
           </div>
           <h2 className="mb-2 text-base font-semibold text-slate-700">
-            {inWorkspace ? "No file in this workspace yet" : "No file uploaded yet"}
+            {inWorkspace ? "No files in this workspace yet" : "No files uploaded yet"}
           </h2>
           <p className="mb-6 max-w-xs text-sm text-slate-400">
             {inWorkspace
               ? canUploadToWorkspace
-                ? "Upload a CSV and every member of the workspace will be able to see its schema here."
-                : "Once the workspace admin uploads a CSV, its schema will appear here."
-              : "Upload a CSV file from the Home page or click below. Once processed, its schema and judged constraints will appear here automatically."}
+                ? "Upload CSV files (up to 5) and every member of the workspace will see their schemas and foreign key connections here."
+                : "Once the workspace admin uploads CSV files, their schemas will appear here."
+              : "Upload up to 5 CSV files. Once uploaded, their schemas, Primary Keys, and cross-table Foreign Keys will appear here automatically."}
           </p>
           <div className="flex gap-3">
             {(!inWorkspace || canUploadToWorkspace) && (
@@ -361,7 +372,7 @@ export default function DatabaseSchemaPage() {
                 {inWorkspace ? (
                   <>
                     <p className="text-sm font-bold text-emerald-900">
-                      File shared by the admin in <span className="font-mono">{wsInfo?.name}</span>
+                      {fileCount} files shared in <span className="font-mono">{wsInfo?.name}</span> ({fileCount}/5)
                     </p>
                     <p className="text-xs text-emerald-700">
                       You are {wsInfo?.role === "admin" ? "an admin" : `a${/^[aeiou]/i.test(wsInfo?.role || "") ? "n" : ""} ${wsInfo?.role}`}
@@ -372,10 +383,10 @@ export default function DatabaseSchemaPage() {
                 ) : (
                   <>
                     <p className="text-sm font-bold text-emerald-900">
-                      Schema for: <span className="font-mono">{schema.filename}</span>
+                      Active Schema: {fileCount} file{fileCount === 1 ? "" : "s"} ({fileCount}/5 uploaded)
                     </p>
                     <p className="text-xs text-emerald-700">
-                      {schema.row_count} rows · uploaded {schema.uploaded_at ? new Date(schema.uploaded_at).toLocaleString() : ""}
+                      {schema.row_count} total rows · Cross-table relationships and Foreign Keys mapped
                     </p>
                   </>
                 )}
@@ -386,19 +397,10 @@ export default function DatabaseSchemaPage() {
                 onClick={() => navigate("/new-query")}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow hover:bg-emerald-700"
               >
-                {inWorkspace ? "Ask questions in Chat" : "Query this file in Chat"}
+                <Sparkles size={14} />
+                Ask questions in Chat
                 <ArrowRight size={14} />
               </button>
-              {!inWorkspace && (
-                <button
-                  onClick={() => handleDelete(schema.id, schema.filename)}
-                  disabled={deleting}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-600 shadow-sm hover:border-red-300 hover:bg-red-50 disabled:opacity-50"
-                >
-                  <Trash2 size={13} />
-                  {deleting ? "Deleting…" : "Delete File"}
-                </button>
-              )}
             </div>
           </div>
 

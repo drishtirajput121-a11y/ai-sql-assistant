@@ -1,7 +1,7 @@
 """
 CSV Upload & Processing API
 
-POST /api/csv/upload   — upload a CSV file; returns analysis + table_name
+POST /api/csv/upload   — upload a CSV file; returns analysis + table_name (up to 5 files per user/workspace)
 GET  /api/csv/uploads  — list my CSV uploads (or every file in a workspace I belong to: ?workspace_id=)
 """
 
@@ -23,6 +23,8 @@ from app.db.session import app_engine, get_app_db, ensure_app_schema_is_current
 from app.sql.schema_introspector import refresh_schema_cache
 
 router = APIRouter(prefix="/api/csv", tags=["csv"])
+
+MAX_CSV_FILES = 5
 
 # Column names that are considered sensitive — hidden from result previews
 SENSITIVE_PATTERNS = [
@@ -140,8 +142,7 @@ async def upload_csv(
         raise HTTPException(400, "Only CSV files are accepted.")
 
     if workspace_id:
-        # Only workspace admins may put a file in a workspace; everyone else just sees its schema.
-        _require_member(workspace_id, current_user, db)  # 404 / 403 for non-members
+        _require_member(workspace_id, current_user, db)
         ws = _get_workspace_or_404(workspace_id, db)
         if current_user.id not in workspace_admin_ids(ws, db):
             raise HTTPException(403, "Only workspace admins can upload CSV files to a workspace.")
@@ -155,7 +156,7 @@ async def upload_csv(
     except UnicodeDecodeError:
         content = content_bytes.decode("latin-1")
 
-    # Parse CSV manually (no pandas dependency)
+    # Parse CSV manually
     import csv as csv_mod
     reader = csv_mod.DictReader(StringIO(content))
     try:
@@ -210,7 +211,7 @@ async def upload_csv(
             seen.add(key)
             unique_rows.append(row)
 
-    # 2. NULL rows removal: drop any row where any column value is missing/empty
+    # 2. NULL rows removal
     cleaned_rows = []
     null_rows_removed = 0
     for row in unique_rows:
@@ -222,46 +223,65 @@ async def upload_csv(
         else:
             cleaned_rows.append(row)
 
-    # Fallback: if remove_nulls drops all rows, keep unique rows so the table is not empty
     rows_to_store = cleaned_rows if (cleaned_rows or not remove_nulls) else unique_rows
     if not cleaned_rows and remove_nulls:
         null_rows_removed = 0
 
     table_name = _sanitize_table_name(file.filename, current_user.id)
 
-    # Ensure app schema tables exist (like csv_uploads) before querying/inserting
     ensure_app_schema_is_current()
 
-    # Replace this user's previous file IN THE SAME PLACE (their personal file, or their file in
-    # this workspace). Other people's files — including ones shared in a workspace — are never
-    # touched, and neither is any table that doesn't belong to one of those uploads.
-    try:
-        previous = db.query(CsvUpload).filter(CsvUpload.user_id == current_user.id)
-        if workspace_id:
-            previous = previous.filter(CsvUpload.workspace_id == workspace_id)
-        else:
-            previous = previous.filter(CsvUpload.workspace_id.is_(None))
-        for past in previous.all():
-            if past.table_name and past.table_name != "csv_uploads":
-                try:
-                    with app_engine.begin() as conn:
-                        conn.execute(text(f'DROP TABLE IF EXISTS "{past.table_name}"'))
-                except Exception:
-                    pass
-            db.delete(past)
-        db.commit()
-    except Exception:
-        db.rollback()
+    # --- Multi-file support: at most 5 files limit ---
+    existing_query = db.query(CsvUpload).filter(CsvUpload.user_id == current_user.id)
+    if workspace_id:
+        existing_query = existing_query.filter(CsvUpload.workspace_id == workspace_id)
+    else:
+        existing_query = existing_query.filter(CsvUpload.workspace_id.is_(None))
 
-    # Actually store the cleaned data into the system database
+    existing_files = existing_query.all()
+
+    # If file with same filename already exists, replace that specific one:
+    same_file = next((f for f in existing_files if f.filename.lower() == file.filename.lower()), None)
+    if same_file:
+        if same_file.table_name and same_file.table_name != "csv_uploads":
+            try:
+                with app_engine.begin() as conn:
+                    conn.execute(text(f'DROP TABLE IF EXISTS "{same_file.table_name}"'))
+            except Exception:
+                pass
+        db.delete(same_file)
+        db.commit()
+    elif len(existing_files) >= MAX_CSV_FILES:
+        raise HTTPException(
+            400,
+            f"Upload limit reached: You can upload at most {MAX_CSV_FILES} files. "
+            "Please delete an existing file from Stored Files or View Schema to upload a new one."
+        )
+
+    # Collect other existing tables for cross-table Foreign Key detection
+    other_tables_meta = []
+    for other in existing_files:
+        if other != same_file and other.column_info:
+            try:
+                cols = json.loads(other.column_info)
+                other_tables_meta.append({
+                    "table_name": other.table_name,
+                    "filename": other.filename,
+                    "columns": cols,
+                    "primary_key": next((c["name"] for c in cols if c.get("is_primary_key") or c.get("tag") == "PK"), None),
+                })
+            except Exception:
+                pass
+
+    # Store the cleaned data into the database
     _create_and_populate_table(table_name, column_info, rows_to_store)
 
-    # Judge Primary Key, Unique, and other constraints by actual records and AI
+    # Judge Primary Key, Unique, and Foreign Key constraints by actual records, other tables, and AI
     pk_name = None
     reasoning = ""
     try:
         from app.sql.constraint_judge import judge_table_constraints
-        constraint_res = judge_table_constraints(table_name, column_info)
+        constraint_res = judge_table_constraints(table_name, column_info, other_tables=other_tables_meta)
         column_info = constraint_res.get("columns", column_info)
         pk_name = constraint_res.get("primary_key")
         reasoning = constraint_res.get("reasoning", "")
@@ -344,14 +364,14 @@ def list_uploads(
     current_user: User = Depends(get_current_user),
 ):
     if workspace_id:
-        _require_member(workspace_id, current_user, db)  # any member may see the shared files
+        _require_member(workspace_id, current_user, db)
         admins = workspace_admin_ids(_get_workspace_or_404(workspace_id, db), db)
         query = db.query(CsvUpload).filter(
             CsvUpload.workspace_id == workspace_id, CsvUpload.user_id.in_(admins)
         )
     else:
-        query = db.query(CsvUpload).filter(CsvUpload.user_id == current_user.id)
-    uploads = query.order_by(CsvUpload.created_at.desc()).limit(50).all()
+        query = db.query(CsvUpload).filter(CsvUpload.user_id == current_user.id, CsvUpload.workspace_id.is_(None))
+    uploads = query.order_by(CsvUpload.created_at.desc()).limit(MAX_CSV_FILES).all()
 
     uploader_ids = {u.user_id for u in uploads}
     names = {u.id: u.name for u in db.query(User).filter(User.id.in_(uploader_ids)).all()} if uploader_ids else {}
@@ -382,7 +402,7 @@ def delete_upload(
     if upload.user_id != current_user.id:
         raise HTTPException(403, "Only the owner can delete this file.")
 
-    # Drop physical table from SQLite / app_engine (never drop csv_uploads!)
+    # Drop physical table from database (never drop csv_uploads!)
     if upload.table_name and upload.table_name != "csv_uploads":
         try:
             with app_engine.begin() as conn:
@@ -399,4 +419,3 @@ def delete_upload(
         pass
 
     return {"status": "deleted", "id": upload_id}
-

@@ -4,13 +4,13 @@ Judges:
 - Primary Key (PK): unique, not-null identifier for records (e.g. record_id, id, code).
 - Unique Constraints: columns with 100% unique values.
 - Not Null Constraints: columns with 0 nulls.
-- Foreign Key hints: columns referencing other potential entities (e.g. dept_id, user_id).
+- Foreign Key (FK) constraints: cross-table relationships (e.g. orders.customer_id -> customers.id).
 """
 
 import json
 import logging
 import re
-from typing import Any
+from typing import Any, Optional
 
 from sqlalchemy import text
 from app.db.session import app_engine
@@ -49,9 +49,14 @@ def _score_pk_candidate(col_name: str, is_unique: bool, null_count: int, detecte
     return score
 
 
-def judge_table_constraints(table_name: str, column_info: list[dict[str, Any]]) -> dict[str, Any]:
+def judge_table_constraints(
+    table_name: str,
+    column_info: list[dict[str, Any]],
+    other_tables: Optional[list[dict[str, Any]]] = None,
+) -> dict[str, Any]:
     """Inspects the actual rows in app_engine and uses AI + deterministic record analysis
     to judge the Primary Key, Unique constraints, Foreign Keys, and Not-Null constraints.
+    Supports detecting foreign key relations with other uploaded tables.
     """
     total_rows = 0
     col_stats = []
@@ -106,6 +111,7 @@ def judge_table_constraints(table_name: str, column_info: list[dict[str, Any]]) 
     unique_columns = []
     not_null_columns = []
     foreign_keys = []
+    fk_targets = {}  # col_name -> {"table": str, "column": str}
 
     for stat in col_stats:
         c_name = stat["name"]
@@ -119,25 +125,67 @@ def judge_table_constraints(table_name: str, column_info: list[dict[str, Any]]) 
         if stat["is_not_null"]:
             not_null_columns.append(c_name)
 
-        # Potential foreign key
+    # Cross-table Foreign Key checks against other uploaded tables
+    if other_tables:
+        for stat in col_stats:
+            c_name = stat["name"]
+            if c_name == pk_candidate:
+                continue
+            c_lower = c_name.lower().replace("-", "_").strip()
+            for other in other_tables:
+                o_name = other.get("filename") or other.get("display_name") or other.get("table_name", "")
+                o_stem = re.sub(r"[^a-zA-Z0-9]", "_", o_name.rsplit(".", 1)[0].lower()).strip("_")
+                o_pk = other.get("primary_key") or "id"
+
+                # Check exact name match or table_stem + id
+                is_match = False
+                if o_pk and c_lower == o_pk.lower() and o_pk.lower() not in ("id", "record_id", "row_id"):
+                    is_match = True
+                elif c_lower in (f"{o_stem}_id", f"{o_stem.rstrip('s')}_id", f"{o_stem}_code", f"{o_stem.rstrip('s')}_code"):
+                    is_match = True
+                elif o_pk and c_lower in (f"{o_stem}_{o_pk.lower()}", f"{o_stem.rstrip('s')}_{o_pk.lower()}"):
+                    is_match = True
+
+                if is_match:
+                    foreign_keys.append(c_name)
+                    fk_targets[c_name] = {
+                        "table": o_name,
+                        "column": o_pk,
+                    }
+                    break
+
+    # If no other tables exist yet, still tag columns that syntactically look like foreign keys
+    for stat in col_stats:
+        c_name = stat["name"]
         c_lower = c_name.lower()
-        if (c_lower.endswith("_id") or c_lower.endswith("_code")) and c_name != pk_candidate:
+        if (c_lower.endswith("_id") or c_lower.endswith("_code")) and c_name != pk_candidate and c_name not in foreign_keys:
             foreign_keys.append(c_name)
 
     reasoning = ""
     if pk_candidate:
         reasoning = f"`{pk_candidate}` judged as Primary Key: uniquely identifies each record with 100% unique values and 0 nulls."
+    if fk_targets:
+        fk_desc = ", ".join(f"`{col}` -> {meta['table']}.{meta['column']}" for col, meta in fk_targets.items())
+        reasoning += f" Foreign Key link{'s' if len(fk_targets) > 1 else ''}: {fk_desc}."
 
     # 3. Enhance with AI (via OpenRouter LLM)
     try:
         from app.core.llm_client import _ask
+        other_context = ""
+        if other_tables:
+            other_summary = [
+                {"table": o.get("filename") or o.get("table_name"), "primary_key": o.get("primary_key")}
+                for o in other_tables
+            ]
+            other_context = f"\nOther tables available in this database schema:\n{json.dumps(other_summary, indent=2)}\n"
+
         prompt = f"""You are a database architect. Analyze these column statistics and sample values from table '{table_name}':
 {json.dumps(col_stats, indent=2)}
-
+{other_context}
 Task:
 1. Identify the PRIMARY KEY column (must uniquely identify records, usually named id, code, or record_id with 0 nulls).
 2. Identify any UNIQUE columns.
-3. Identify any FOREIGN KEY columns (e.g. referencing other entities).
+3. Identify any FOREIGN KEY columns (e.g. referencing other tables or entities).
 4. Provide a 1-sentence reasoning explaining why the primary key was judged based on the records.
 
 Respond ONLY with valid JSON in this exact structure:
@@ -187,7 +235,7 @@ Respond ONLY with valid JSON in this exact structure:
         elif is_fk:
             tag = "FK"
 
-        enriched_columns.append({
+        col_dict = {
             "name": c_name,
             "type": stat["type"],
             "tag": tag,
@@ -196,7 +244,12 @@ Respond ONLY with valid JSON in this exact structure:
             "is_not_null": is_nn,
             "is_foreign_key": is_fk,
             "null_count": stat["null_count"],
-        })
+        }
+        if c_name in fk_targets:
+            col_dict["references_table"] = fk_targets[c_name]["table"]
+            col_dict["references_column"] = fk_targets[c_name]["column"]
+
+        enriched_columns.append(col_dict)
 
     return {
         "primary_key": pk_candidate,
@@ -208,7 +261,57 @@ Respond ONLY with valid JSON in this exact structure:
     }
 
 
+def resolve_cross_table_foreign_keys(tables: list[dict[str, Any]], engine=None) -> list[dict[str, Any]]:
+    """Resolves cross-table Foreign Key relationships across up to 5 uploaded tables.
+    Compares column names and primary keys across all tables in the schema.
+    """
+    if len(tables) < 2:
+        return tables
+
+    for t1 in tables:
+        t1_name = t1.get("display_name") or t1.get("filename") or t1.get("name", "")
+        t1_pk = t1.get("primary_key")
+
+        for col in t1.get("columns", []):
+            if col.get("is_primary_key") or col.get("tag") == "PK":
+                continue
+
+            c_lower = col["name"].lower().replace("-", "_").strip()
+
+            for t2 in tables:
+                if t2 == t1:
+                    continue
+                t2_name = t2.get("display_name") or t2.get("filename") or t2.get("name", "")
+                t2_stem = re.sub(r"[^a-zA-Z0-9]", "_", t2_name.rsplit(".", 1)[0].lower()).strip("_")
+                t2_pk = t2.get("primary_key") or "id"
+
+                is_match = False
+                # 1. Exact match with other table's PK (e.g. customer_id == customer_id)
+                if t2_pk and c_lower == t2_pk.lower() and t2_pk.lower() not in ("id", "record_id", "row_id"):
+                    is_match = True
+                # 2. Table stem + id (e.g. customer_id for customers.csv with PK id)
+                elif c_lower in (f"{t2_stem}_id", f"{t2_stem.rstrip('s')}_id", f"{t2_stem}_code", f"{t2_stem.rstrip('s')}_code"):
+                    is_match = True
+                # 3. Table stem + other PK name
+                elif t2_pk and c_lower in (f"{t2_stem}_{t2_pk.lower()}", f"{t2_stem.rstrip('s')}_{t2_pk.lower()}"):
+                    is_match = True
+
+                if is_match:
+                    col["tag"] = "FK"
+                    col["is_foreign_key"] = True
+                    col["references_table"] = t2_name
+                    col["references_column"] = t2_pk
+
+                    # Enrich reasoning if not already present
+                    fk_msg = f"`{col['name']}` references `{t2_name}.{t2_pk}` as Foreign Key."
+                    existing_r = t1.get("ai_constraint_reasoning", "")
+                    if fk_msg not in existing_r:
+                        t1["ai_constraint_reasoning"] = (existing_r + " " + fk_msg).strip()
+                    break
+
+    return tables
+
+
 def col_name_looks_like_id(name: str) -> bool:
     n = name.lower()
     return n == "id" or n.endswith("_id") or n.startswith("id_") or "record_id" in n
-

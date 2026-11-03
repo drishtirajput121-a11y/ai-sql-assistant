@@ -1,13 +1,8 @@
 """
 Schema endpoint: which uploaded file(s) can the caller see, and what do they look like?
 
-* No `workspace_id`  -> the caller's own latest upload (as before).
-* `workspace_id`     -> the files the workspace ADMIN(S) uploaded, visible to every member of
-  the workspace. Only admins can upload to a workspace, so files from anyone else (e.g. from
-  before that rule) are not shown. Non-admins don't see the tables / columns the admin restricted.
-
-Previously this endpoint only ever looked at files uploaded by the caller, so when an admin
-shared a workspace the other members saw "No file uploaded yet".
+* No `workspace_id`  -> the caller's uploaded files (up to 5), with cross-table Foreign Keys resolved.
+* `workspace_id`     -> the files the workspace ADMIN(S) uploaded (up to 5), visible to every member.
 """
 
 import json
@@ -22,7 +17,7 @@ from app.api.routes_workspace import _require_member, workspace_admin_ids
 from app.auth.deps import get_current_user
 from app.db.models import CsvUpload, User, Workspace
 from app.db.session import app_engine, get_app_db
-from app.sql.constraint_judge import judge_table_constraints
+from app.sql.constraint_judge import judge_table_constraints, resolve_cross_table_foreign_keys
 from app.sql.schema_introspector import refresh_schema_cache
 
 router = APIRouter(prefix="/api/schema", tags=["schema"])
@@ -78,9 +73,8 @@ def _stored_columns(upload: CsvUpload) -> list[dict]:
 def _describe_upload(upload: CsvUpload, rejudge: bool) -> tuple[list[dict], Optional[str], str]:
     """(columns with constraint tags, primary key name, reasoning) for one uploaded file.
 
-    rejudge=True re-runs the record/AI constraint judge on the current rows (the caller's own
-    file). rejudge=False reuses what was judged at upload time, so opening a workspace with
-    several files doesn't trigger an AI call per file.
+    rejudge=True re-runs the record/AI constraint judge on the current rows.
+    rejudge=False reuses what was judged at upload time.
     """
     physical = _physical_columns(upload.table_name)
     stored = _stored_columns(upload)
@@ -113,6 +107,8 @@ def _describe_upload(upload: CsvUpload, rejudge: bool) -> tuple[list[dict], Opti
             "is_unique": bool(meta.get("is_unique")),
             "is_not_null": bool(meta.get("is_not_null")),
             "is_foreign_key": bool(meta.get("is_foreign_key")),
+            "references_table": meta.get("references_table"),
+            "references_column": meta.get("references_column"),
         }
         if col["is_primary_key"] and pk is None:
             pk = col["name"]
@@ -162,36 +158,48 @@ def get_database_schema(
 
 
 def _personal_schema(db: Session, current_user: User) -> dict:
-    """The caller's own latest upload. Constraints are re-judged against the current rows."""
-    upload = (
+    """The caller's own uploaded files (up to 5). Cross-table Foreign Keys are automatically resolved."""
+    uploads = (
         db.query(CsvUpload)
-        .filter(CsvUpload.user_id == current_user.id)
+        .filter(CsvUpload.user_id == current_user.id, CsvUpload.workspace_id.is_(None))
         .order_by(CsvUpload.created_at.desc())
-        .first()
+        .limit(5)
+        .all()
     )
-    if not upload:
+    if not uploads:
         return _empty()
 
-    columns, pk, reasoning = _describe_upload(upload, rejudge=True)
-    if not columns:
-        return _empty()  # physical table is gone and nothing was stored — treat as no file
+    tables = []
+    for upload in uploads:
+        columns, pk, reasoning = _describe_upload(upload, rejudge=False)
+        if not columns:
+            continue
+        tables.append(_table_payload(upload, columns, pk, reasoning, current_user.name, current_user.id))
 
-    table = _table_payload(upload, columns, pk, reasoning, current_user.name, current_user.id)
+    if not tables:
+        return _empty()
+
+    # Automatically resolve cross-table Foreign Key relationships between the user's files
+    tables = resolve_cross_table_foreign_keys(tables, app_engine)
+
+    first = tables[0]
+    total_rows = sum(t["row_count"] or 0 for t in tables)
+
     return {
-        "id": upload.id,
-        "schema": "uploaded_file",
+        "id": first["upload_id"],
+        "schema": "uploaded_files",
         "is_uploaded_file": True,
-        "filename": upload.filename,
-        "table_name": upload.table_name,
-        "row_count": upload.row_count,
-        "uploaded_at": table["uploaded_at"],
-        "tables": [table],
+        "filename": ", ".join(t["filename"] for t in tables),
+        "table_name": first["name"],
+        "row_count": total_rows,
+        "uploaded_at": first["uploaded_at"],
+        "tables": tables,
     }
 
 
 def _workspace_schema(workspace_id: str, db: Session, current_user: User) -> dict:
-    """The admin-uploaded files of the workspace, visible to any member (403 for non-members)."""
-    membership = _require_member(workspace_id, current_user, db)  # 404 / 403 handled here
+    """The admin-uploaded files of the workspace (up to 5), visible to any member."""
+    membership = _require_member(workspace_id, current_user, db)
     ws = db.get(Workspace, workspace_id)
     is_admin = membership.role == "admin" or ws.owner_id == current_user.id
 
@@ -202,6 +210,7 @@ def _workspace_schema(workspace_id: str, db: Session, current_user: User) -> dic
         db.query(CsvUpload)
         .filter(CsvUpload.workspace_id == workspace_id, CsvUpload.user_id.in_(workspace_admin_ids(ws, db)))
         .order_by(CsvUpload.created_at.desc())
+        .limit(5)
         .all()
     )
     uploader_ids = {u.user_id for u in uploads}
@@ -224,6 +233,9 @@ def _workspace_schema(workspace_id: str, db: Session, current_user: User) -> dic
         tables.append(_table_payload(
             upload, columns, pk, reasoning, names.get(upload.user_id, "Unknown"), current_user.id
         ))
+
+    # Automatically resolve cross-table Foreign Key relationships
+    tables = resolve_cross_table_foreign_keys(tables, app_engine)
 
     first = tables[0] if tables else None
     return {

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import { Upload, X, FileText, AlertTriangle, CheckCircle, EyeOff, Eye, ShieldCheck, Check, Trash2, Sparkles, Database, Filter, LayoutList, Key } from "lucide-react";
+import { Upload, X, FileText, AlertTriangle, CheckCircle, EyeOff, Eye, ShieldCheck, Check, Trash2, Sparkles, Database, Filter, LayoutList, Key, Link2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { uploadCsv, updateSensitiveColumns, fetchCsvUploads, deleteCsvUpload } from "../../services/api";
 
@@ -137,6 +137,8 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
     return "text-slate-600 bg-slate-100";
   };
 
+  const isLimitReached = storedFiles.length >= 5 && !storedFiles.some((f) => f.filename.toLowerCase() === file?.name?.toLowerCase());
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <div className="relative w-full max-w-3xl rounded-2xl bg-surface p-6 shadow-xl max-h-[90vh] overflow-y-auto">
@@ -151,7 +153,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
         <div className="mb-4">
           <h2 className="text-lg font-semibold text-slate-800">CSV Data Management</h2>
           <p className="text-xs text-slate-500">
-            Upload CSV data into the database, clean NULLs/duplicates, mask sensitive columns, and query with AI.
+            Upload up to 5 CSV files into the system to explore schemas, detect Primary Keys, and link Foreign Keys.
           </p>
 
           <div className="mt-3 flex gap-1 rounded-xl bg-slate-100 p-1">
@@ -160,14 +162,14 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
               className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition-colors ${activeTab === "upload" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
                 }`}
             >
-              Upload & Clean New File
+              Upload & Clean File
             </button>
             <button
               onClick={() => setActiveTab("stored")}
               className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition-colors ${activeTab === "stored" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
                 }`}
             >
-              Stored Files in System ({storedFiles.length})
+              Stored Files in System ({storedFiles.length}/5)
             </button>
           </div>
         </div>
@@ -180,7 +182,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
               <div className="py-12 text-center text-slate-400">
                 <Database size={32} className="mx-auto mb-2 text-slate-300" />
                 <p className="text-sm font-medium text-slate-600">No CSV files stored yet</p>
-                <p className="text-xs text-slate-400 mt-1">Upload a CSV file to store it in the database and query it.</p>
+                <p className="text-xs text-slate-400 mt-1">Upload up to 5 CSV files to store and cross-reference them.</p>
                 <button
                   onClick={() => setActiveTab("upload")}
                   className="mt-3 rounded-lg bg-brand-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
@@ -237,6 +239,22 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
 
         {activeTab === "upload" && !result && (
           <>
+            {isLimitReached && (
+              <div className="mb-3 flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                <span className="flex items-center gap-1.5 font-medium">
+                  <AlertTriangle size={15} className="text-amber-600 shrink-0" />
+                  Maximum 5 files limit reached. Delete an existing file to upload a new one.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("stored")}
+                  className="font-semibold text-amber-900 underline hover:no-underline shrink-0"
+                >
+                  Manage Stored Files ({storedFiles.length}/5)
+                </button>
+              </div>
+            )}
+
             {/* Drop zone */}
             <div
               onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
@@ -259,7 +277,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                   <FileText size={13} /> {(file.size / 1024).toFixed(1)} KB
                 </span>
               ) : (
-                <p className="text-xs text-slate-400">Accepts standard .csv files up to 10 MB</p>
+                <p className="text-xs text-slate-400">Accepts standard .csv files up to 10 MB (up to 5 files)</p>
               )}
               <input
                 ref={inputRef}
@@ -318,7 +336,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
               </button>
               <button
                 onClick={handleUpload}
-                disabled={!file || loading}
+                disabled={!file || loading || isLimitReached}
                 className="rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
               >
                 {loading ? "Cleaning & Storing Data…" : "Upload & Store in System"}
@@ -434,6 +452,11 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                                 {col.is_unique && !col.is_primary_key && col.tag !== "PK" && (
                                   <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-700">
                                     UNIQUE
+                                  </span>
+                                )}
+                                {(col.is_foreign_key || col.tag === "FK") && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-700">
+                                    <Link2 size={10} /> FK
                                   </span>
                                 )}
                                 {isHidden && (
