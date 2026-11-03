@@ -112,6 +112,8 @@ def get_schema(force_refresh: bool = False) -> dict[str, TableInfo]:
 
 
 def refresh_schema_cache() -> dict[str, TableInfo]:
+    global _schema_cache
+    _schema_cache = None
     return get_schema(force_refresh=True)
 
 

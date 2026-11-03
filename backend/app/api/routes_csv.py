@@ -251,6 +251,18 @@ async def upload_csv(
     # Actually store the cleaned data into the system database
     _create_and_populate_table(table_name, column_info, rows_to_store)
 
+    # Judge Primary Key, Unique, and other constraints by actual records and AI
+    pk_name = None
+    reasoning = ""
+    try:
+        from app.sql.constraint_judge import judge_table_constraints
+        constraint_res = judge_table_constraints(table_name, column_info)
+        column_info = constraint_res.get("columns", column_info)
+        pk_name = constraint_res.get("primary_key")
+        reasoning = constraint_res.get("reasoning", "")
+    except Exception:
+        pass
+
     upload = CsvUpload(
         user_id=current_user.id,
         workspace_id=workspace_id,
@@ -263,6 +275,11 @@ async def upload_csv(
     db.add(upload)
     db.commit()
     db.refresh(upload)
+
+    try:
+        refresh_schema_cache()
+    except Exception:
+        pass
 
     # Return preview (sensitive columns masked in sample data)
     sample_rows = []
@@ -279,6 +296,8 @@ async def upload_csv(
         "id": upload.id,
         "filename": file.filename,
         "table_name": table_name,
+        "primary_key": pk_name,
+        "ai_constraint_reasoning": reasoning,
         "original_rows": len(rows),
         "row_count": len(rows_to_store),
         "null_rows_removed": null_rows_removed if remove_nulls else 0,

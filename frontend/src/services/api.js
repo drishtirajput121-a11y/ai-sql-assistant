@@ -178,8 +178,10 @@ export function clearHistory(session_id) {
 
 /* ---------- Schema ---------- */
 
-export function fetchSchema() {
-  return _get("/api/schema");
+export function fetchSchema(workspace_id = null) {
+  let url = "/api/schema";
+  if (workspace_id) url += `?workspace_id=${encodeURIComponent(workspace_id)}`;
+  return _get(url);
 }
 
 export function refreshSchema() {

@@ -1,9 +1,9 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import { Upload, X, FileText, AlertTriangle, CheckCircle, EyeOff, Eye, ShieldCheck, Check, Trash2, Sparkles, Database, Filter, LayoutList } from "lucide-react";
+import { Upload, X, FileText, AlertTriangle, CheckCircle, EyeOff, Eye, ShieldCheck, Check, Trash2, Sparkles, Database, Filter, LayoutList, Key } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { uploadCsv, updateSensitiveColumns, fetchCsvUploads, deleteCsvUpload } from "../../services/api";
 
-export default function CsvUploadModal({ onClose, onSuccess }) {
+export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null }) {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState("upload"); // "upload" | "stored"
   const [dragging, setDragging] = useState(false);
@@ -54,11 +54,11 @@ export default function CsvUploadModal({ onClose, onSuccess }) {
     setLoading(true);
     setError("");
     try {
-      const data = await uploadCsv(file, null, removeNulls, removeDuplicates);
+      const data = await uploadCsv(file, workspaceId, removeNulls, removeDuplicates);
       setResult(data);
       setHiddenColumns(new Set(data.sensitive_columns || []));
       loadStored();
-      // Don't navigate yet — let user review the results, then click "View Schema"
+      if (onSuccess) onSuccess(data);
     } catch (e) {
       setError(e.message || "Upload failed.");
     } finally {
@@ -141,17 +141,15 @@ export default function CsvUploadModal({ onClose, onSuccess }) {
           <div className="mt-3 flex gap-1 rounded-xl bg-slate-100 p-1">
             <button
               onClick={() => setActiveTab("upload")}
-              className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition-colors ${
-                activeTab === "upload" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
-              }`}
+              className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition-colors ${activeTab === "upload" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                }`}
             >
               Upload & Clean New File
             </button>
             <button
               onClick={() => setActiveTab("stored")}
-              className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition-colors ${
-                activeTab === "stored" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
-              }`}
+              className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition-colors ${activeTab === "stored" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                }`}
             >
               Stored Files in System ({storedFiles.length})
             </button>
@@ -230,9 +228,8 @@ export default function CsvUploadModal({ onClose, onSuccess }) {
                 handleFile(e.dataTransfer.files[0]);
               }}
               onClick={() => inputRef.current?.click()}
-              className={`flex cursor-pointer flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed p-8 transition-colors ${
-                dragging ? "border-brand-500 bg-brand-50" : "border-slate-300 hover:border-brand-400 hover:bg-slate-50"
-              }`}
+              className={`flex cursor-pointer flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed p-8 transition-colors ${dragging ? "border-brand-500 bg-brand-50" : "border-slate-300 hover:border-brand-400 hover:bg-slate-50"
+                }`}
             >
               <Upload size={32} className="text-slate-400" />
               <p className="text-sm font-medium text-slate-700">
@@ -408,14 +405,24 @@ export default function CsvUploadModal({ onClose, onSuccess }) {
                       return (
                         <tr key={col.name} className="border-t border-slate-100 hover:bg-slate-50/50">
                           <td className="px-3 py-2.5 font-medium text-slate-700">
-                            <span className="inline-flex items-center gap-1.5">
-                              {col.name}
-                              {isHidden && (
-                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
-                                  Masked
-                                </span>
-                              )}
-                            </span>
+                              <span className="inline-flex items-center gap-1.5 flex-wrap">
+                                <span className={(col.is_primary_key || col.tag === "PK") ? "font-bold text-slate-900" : ""}>{col.name}</span>
+                                {(col.is_primary_key || col.tag === "PK") && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                    <Key size={10} /> PK
+                                  </span>
+                                )}
+                                {col.is_unique && !col.is_primary_key && col.tag !== "PK" && (
+                                  <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-700">
+                                    UNIQUE
+                                  </span>
+                                )}
+                                {isHidden && (
+                                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                                    Masked
+                                  </span>
+                                )}
+                              </span>
                           </td>
                           <td className="px-3 py-2.5">
                             <span className={`rounded px-1.5 py-0.5 text-xs font-mono ${typeColor(col.detected_type)}`}>
@@ -432,11 +439,10 @@ export default function CsvUploadModal({ onClose, onSuccess }) {
                             <button
                               type="button"
                               onClick={() => toggleColumnVisibility(col.name)}
-                              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all ${
-                                isHidden
+                              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all ${isHidden
                                   ? "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100"
                                   : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
-                              }`}
+                                }`}
                             >
                               {isHidden ? <EyeOff size={13} className="text-amber-600" /> : <Eye size={13} className="text-slate-400" />}
                               {isHidden ? "Hidden (Masked in Results)" : "Visible (Shown in Results)"}
@@ -508,14 +514,21 @@ export default function CsvUploadModal({ onClose, onSuccess }) {
               </button>
               <div className="flex gap-2">
                 <button
-                  onClick={() => { onClose(); navigate("/database-schema"); }}
+                  onClick={() => {
+                    onClose();
+                    if (onSuccess) onSuccess(result);
+                    navigate("/database-schema");
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-100"
                 >
                   <LayoutList size={15} />
                   View Schema
                 </button>
                 <button
-                  onClick={onClose}
+                  onClick={() => {
+                    onClose();
+                    if (onSuccess) onSuccess(result);
+                  }}
                   className="rounded-lg bg-brand-600 px-5 py-2 text-sm font-medium text-white hover:bg-brand-700"
                 >
                   Done
