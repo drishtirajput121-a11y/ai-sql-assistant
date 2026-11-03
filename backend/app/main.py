@@ -13,10 +13,10 @@ from app.api import routes_query, routes_history, routes_schema, routes_explain
 from app.api import routes_settings, routes_samples, routes_rate_limit, routes_write, routes_auth, routes_csv, routes_workspace
 from app.auth.deps import get_current_user
 
-# Create the app's own tables (query history, settings) on startup.
-# For anything beyond a college project, use Alembic migrations instead.
-ensure_app_schema_is_current()  # add new columns to an existing app_data.db
+# Create the app's own tables on startup using SQLAlchemy models first,
+# then run column-level migrations for existing databases.
 Base.metadata.create_all(bind=app_engine)
+ensure_app_schema_is_current()
 
 log = logging.getLogger("uvicorn.error")
 

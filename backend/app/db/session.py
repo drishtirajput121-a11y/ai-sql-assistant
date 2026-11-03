@@ -1,7 +1,7 @@
 """
 Two separate database connections on purpose:
 
-1. `app_engine` — the app's OWN database (query history, sessions).
+1. `app_engine` — the app's OWN database (query history, sessions, csv uploads).
    Read-write, ORM models live in db/models.py.
 
 2. `target_engine` — the database the USER is asking questions about.
@@ -27,15 +27,14 @@ def ensure_app_schema_is_current() -> None:
     """Lightweight migration for the app's own DB.
 
     `Base.metadata.create_all()` creates missing TABLES but never adds new
-    COLUMNS to tables that already exist. If you already have an app_data.db
+    COLUMNS to tables that already exist. If you already have an app DB
     from before new columns/tables were introduced, this function adds them
     so you don't have to delete your history. (Use Alembic once this grows.)
     """
     inspector = inspect(app_engine)
 
     # ── csv_uploads: created by the CSV feature; may not exist on older DBs ──
-    # We create it here before create_all() so that the table definitely exists
-    # by the time the upload route tries to INSERT into it.
+    # Note: Use TIMESTAMP instead of DATETIME so it works on both Postgres (Neon) and SQLite.
     if not inspector.has_table("csv_uploads"):
         with app_engine.begin() as conn:
             conn.execute(text("""
@@ -48,7 +47,7 @@ def ensure_app_schema_is_current() -> None:
                     row_count INTEGER,
                     column_info TEXT,
                     sensitive_columns TEXT,
-                    created_at DATETIME
+                    created_at TIMESTAMP
                 )
             """))
 
@@ -63,7 +62,7 @@ def ensure_app_schema_is_current() -> None:
                     owner_id TEXT NOT NULL,
                     restricted_tables TEXT,
                     restricted_columns TEXT,
-                    created_at DATETIME
+                    created_at TIMESTAMP
                 )
             """))
 
@@ -75,7 +74,7 @@ def ensure_app_schema_is_current() -> None:
                     workspace_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
                     role TEXT NOT NULL DEFAULT 'analyst',
-                    joined_at DATETIME
+                    joined_at TIMESTAMP
                 )
             """))
 
@@ -88,9 +87,9 @@ def ensure_app_schema_is_current() -> None:
                     token TEXT NOT NULL UNIQUE,
                     created_by TEXT NOT NULL,
                     role TEXT NOT NULL DEFAULT 'analyst',
-                    expires_at DATETIME,
+                    expires_at TIMESTAMP,
                     used_by TEXT,
-                    created_at DATETIME
+                    created_at TIMESTAMP
                 )
             """))
 
