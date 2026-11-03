@@ -1,30 +1,35 @@
-# Render Blueprint — deploys the FastAPI backend.
-# Render dashboard -> New -> Blueprint -> pick this repo. Render will ask you for the
-# variables marked `sync: false` (they hold secrets, so they are not stored in git).
+# render.yaml — Infrastructure-as-code for Render.com
+# -------------------------------------------------------
+# This file lets Render auto-detect your service configuration.
+# You still MUST set the secret environment variables manually
+# in the Render dashboard (they are intentionally not listed here).
+#
+# Required secrets to add in the Render dashboard → Environment:
+#   TARGET_DATABASE_URL   — Neon read-only connection string
+#   APP_DATABASE_URL      — Neon app DB connection string  (see NOTE below)
+#   OPENROUTER_API_KEY    — your OpenRouter key
+#   JWT_SECRET_KEY        — random 48-char string (python -c "import secrets; print(secrets.token_urlsafe(48))")
+#   FRONTEND_ORIGIN       — your Vercel URL, e.g. https://your-app.vercel.app
+#
+# NOTE on APP_DATABASE_URL:
+#   Render's free tier does NOT provide persistent disk storage — a SQLite
+#   app_data.db will be wiped on every redeploy.  Point APP_DATABASE_URL at a
+#   second Neon database (the free Neon tier gives you one project / branch for
+#   free) so users, workspaces, and CSV upload history are never lost.
+
 services:
   - type: web
     name: ai-sql-assistant-api
     runtime: python
     rootDir: backend
-    plan: free
-    region: singapore          # closest Render region to India; change if you like
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
-      - key: PYTHON_VERSION
-        value: 3.11.9
-      - key: TARGET_DATABASE_URL     # Neon, read-only role (database: sample_db)
-        sync: false
-      - key: APP_DATABASE_URL        # Neon, owner role     (database: app_db)
-        sync: false
-      - key: WRITE_DATABASE_URL      # OPTIONAL: Neon, writer role. Leave empty for read-only.
-        sync: false
-      - key: OPENROUTER_API_KEY
-        sync: false
-      - key: FRONTEND_ORIGIN         # your Vercel URL, e.g. https://my-app.vercel.app
-        sync: false
-      - key: JWT_SECRET_KEY
-        generateValue: true          # Render creates a strong random secret for you
+      # Non-secret defaults — override in the dashboard if you need different values
       - key: LLM_MODEL
         value: openai/gpt-4o-mini
+      - key: MAX_ROWS_RETURNED
+        value: "1000"
+      - key: QUERY_TIMEOUT_SECONDS
+        value: "10"

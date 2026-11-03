@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     target_database_url: str
 
     # App's own database (query history, sessions)
+    # On Render use a SEPARATE Neon DB (APP_DATABASE_URL=postgresql://...) — SQLite on
+    # Render's free tier is wiped on every redeploy since there's no persistent disk.
     app_database_url: str = "sqlite:///./app_data.db"
 
     # OPTIONAL: a separate DB role that can INSERT/UPDATE/DELETE (never DDL).
@@ -39,6 +41,10 @@ class Settings(BaseSettings):
     max_rows_returned: int = 1000
     query_timeout_seconds: int = 10
 
+    # Upload safety
+    # 10 MB default; override with MAX_UPLOAD_BYTES env var.
+    max_upload_bytes: int = 10 * 1024 * 1024
+
     # Schema retrieval (typo-tolerant name matching, see app/rag/)
     schema_retrieval_top_k: int = 5  # max tables treated as "most relevant"
     schema_retrieval_min_score: float = 0.35  # name-match score a table needs to count as relevant
@@ -51,8 +57,12 @@ class Settings(BaseSettings):
 
     # Auth (JWT). Set JWT_SECRET_KEY in .env to a long random string:
     #   python -c "import secrets; print(secrets.token_urlsafe(48))"
+    # WARNING: The default below is intentionally insecure — ONLY for local dev.
+    # You MUST override this in production. The server logs a warning on startup
+    # if you forget (see app/main.py).
     jwt_secret_key: str = "dev-only-insecure-secret-change-me"
     jwt_algorithm: str = "HS256"
+    # 7 days is convenient for demos; reduce to 8h or 1d for production
     access_token_expire_minutes: int = 60 * 24 * 7  # 7 days
 
     # CORS: the frontend's URL. Several origins can be comma-separated,
@@ -70,6 +80,11 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip().rstrip("/") for o in self.frontend_origin.split(",") if o.strip()]
+
+    @property
+    def is_production(self) -> bool:
+        """True when JWT_SECRET_KEY has been changed from the insecure dev default."""
+        return self.jwt_secret_key != "dev-only-insecure-secret-change-me"
 
 
 settings = Settings()

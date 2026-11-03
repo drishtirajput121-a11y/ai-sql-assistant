@@ -3,7 +3,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
@@ -50,6 +50,27 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next) -> Response:
+    """Attach security headers to every response.
+
+    These protect against common browser-based attacks:
+    - X-Content-Type-Options: stops the browser sniffing a different MIME type
+    - X-Frame-Options: prevents clickjacking via <iframe>
+    - X-XSS-Protection: legacy XSS filter (belt-and-suspenders)
+    - Referrer-Policy: limits the Referer header to the same origin
+    - Permissions-Policy: disables browser features the API never uses
+    """
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    return response
+
+
 # Public: sign up / log in. Everything else needs a valid login token (JWT).
 app.include_router(routes_auth.router)
 app.include_router(routes_workspace.router)
@@ -69,7 +90,10 @@ for _router in (
     app.include_router(_router, dependencies=_protected)
 
 if settings.jwt_secret_key == "dev-only-insecure-secret-change-me":
-    log.warning("JWT_SECRET_KEY is not set — using an insecure development secret. Set it in .env before deploying.")
+    log.warning(
+        "JWT_SECRET_KEY is not set — using an insecure development secret. "
+        "Set it in .env before deploying."
+    )
 
 
 @app.get("/health")
