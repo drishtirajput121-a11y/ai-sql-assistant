@@ -385,9 +385,9 @@ async def upload_csv(
         pass
 
     if len(final_results) == 1:
-        single = final_results[0]
+        single = dict(final_results[0])
         single["batch"] = False
-        single["results"] = final_results
+        single["results"] = [dict(final_results[0])]
         return single
 
     first = final_results[0]
