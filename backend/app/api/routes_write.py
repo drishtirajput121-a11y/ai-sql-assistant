@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db.models import QueryHistory, CsvUpload, User, Workspace
-from app.db.session import get_app_db, app_engine
+from app.db.session import app_engine, detect_database_name, get_app_db
 from app.auth.deps import get_current_user
 from app.api.routes_csv import mask_sensitive_csv_rows
 from app.api.routes_workspace import _require_write_access, workspace_restrictions
@@ -313,7 +313,7 @@ def confirm_write(
         chart=ChartConfig(chart_type="table"),
         explanation="",
         details=QueryDetails(
-            database="PostgreSQL",
+            database=detect_database_name(tables_used=pending.tables),
             execution_time_ms=round(elapsed_ms, 2),
             rows_returned=len(post_rows),
             query_type="Write (confirmed, with dependent rows)" if breakdown else "Write (confirmed)",

@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.db.session import Base, app_engine, ensure_app_schema_is_current
+from app.db.session import Base, app_engine, detect_database_name, ensure_app_schema_is_current
 from app.db import models  # noqa: F401 — import so Base knows about the table
 from app.api import routes_query, routes_history, routes_schema, routes_explain
 from app.api import routes_settings, routes_samples, routes_rate_limit, routes_write, routes_auth, routes_csv, routes_workspace
@@ -98,4 +98,4 @@ if settings.jwt_secret_key == "dev-only-insecure-secret-change-me":
 
 @app.get("/health")
 def health_check():
-    return {"status": "ok"}
+    return {"status": "ok", "database": detect_database_name()}

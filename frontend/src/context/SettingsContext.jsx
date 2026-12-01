@@ -8,7 +8,7 @@ export const DEFAULT_SETTINGS = {
   default_chart_type: "bar", // "bar" | "line" | "table"
   show_sql_by_default: true,
   show_explanation_by_default: true,
-  database_display_name: "PostgreSQL",
+  database_display_name: "Database",
 };
 
 // A copy of the theme in localStorage lets index.html apply it before the first paint.

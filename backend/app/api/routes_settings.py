@@ -11,14 +11,14 @@ These preferences are APPLIED, not just stored:
 """
 
 from types import SimpleNamespace
-from typing import Literal
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.auth.deps import get_current_user
-from app.db.session import get_app_db
+from app.db.session import detect_database_name, get_app_db
 from app.db.models import User, UserSettings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -34,15 +34,8 @@ class SettingsPayload(BaseModel):
     default_chart_type: Literal["bar", "line", "table"] = "bar"
     show_sql_by_default: bool = True
     show_explanation_by_default: bool = True
-    database_display_name: str = Field("PostgreSQL", min_length=1, max_length=40)
-
-    @field_validator("database_display_name")
-    @classmethod
-    def _not_blank(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
-            raise ValueError("Database display name can't be empty.")
-        return v
+    # Kept optional for backwards-compatible payloads, but ignored; always auto-detected.
+    database_display_name: Optional[str] = None
 
 
 def _get_or_create(db: Session, user_id: str = "default") -> "UserSettings":
@@ -63,7 +56,7 @@ def _clean(row: "UserSettings") -> dict:
         "default_chart_type": row.default_chart_type if row.default_chart_type in CHART_TYPES else "bar",
         "show_sql_by_default": bool(row.show_sql_by_default),
         "show_explanation_by_default": bool(row.show_explanation_by_default),
-        "database_display_name": (row.database_display_name or "PostgreSQL").strip() or "PostgreSQL",
+        "database_display_name": detect_database_name(),
     }
 
 
@@ -89,7 +82,6 @@ def update_settings(
     row.default_chart_type = payload.default_chart_type
     row.show_sql_by_default = payload.show_sql_by_default
     row.show_explanation_by_default = payload.show_explanation_by_default
-    row.database_display_name = payload.database_display_name
     db.commit()
     db.refresh(row)
     return {"status": "updated", **_clean(row)}

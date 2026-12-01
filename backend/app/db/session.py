@@ -144,3 +144,32 @@ write_engine = (
     if settings.write_database_url
     else None
 )
+
+_DIALECT_LABELS = {
+    "postgresql": "PostgreSQL",
+    "postgres": "PostgreSQL",
+    "mysql": "MySQL",
+    "mariadb": "MariaDB",
+    "sqlite": "SQLite",
+    "mssql": "SQL Server",
+    "oracle": "Oracle",
+    "cockroachdb": "CockroachDB",
+    "duckdb": "DuckDB",
+    "snowflake": "Snowflake",
+    "redshift": "Redshift",
+}
+
+
+def detect_database_name(engine=None, tables_used=None) -> str:
+    """Identify the connected SQL database engine dynamically (e.g. PostgreSQL, MySQL, SQLite)."""
+    if engine is None:
+        if tables_used and any(str(t).lower().startswith("csv_") for t in tables_used):
+            engine = app_engine
+        else:
+            engine = target_engine
+    driver = (getattr(getattr(engine, "url", None), "drivername", "") or "").lower()
+    dialect = (getattr(getattr(engine, "dialect", None), "name", "") or "").lower()
+    if "mariadb" in driver or dialect == "mariadb":
+        return "MariaDB"
+    base_dialect = dialect or driver.split("+")[0]
+    return _DIALECT_LABELS.get(base_dialect, base_dialect.capitalize() if base_dialect else "SQL Database")

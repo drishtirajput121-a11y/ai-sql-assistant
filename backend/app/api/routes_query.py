@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import DataError, DBAPIError, ProgrammingError
 from sqlalchemy.orm import Session
 
-from app.db.session import get_app_db
+from app.db.session import detect_database_name, get_app_db
 from app.db.models import QueryHistory, User, Workspace, WorkspaceMember, CsvUpload
 import json
 from app.schemas.query import (
@@ -132,7 +132,7 @@ def run_query(
             rows=[],
             chart=ChartConfig(chart_type="table"),
             explanation="",
-            details=QueryDetails(database="PostgreSQL", execution_time_ms=0, rows_returned=0),
+            details=QueryDetails(database=detect_database_name(), execution_time_ms=0, rows_returned=0),
             tables_used=[],
             history_id="",
         )
@@ -163,7 +163,7 @@ def run_query(
                 rows=[],
                 chart=ChartConfig(chart_type="table"),
                 explanation="",
-                details=QueryDetails(database="PostgreSQL", execution_time_ms=0, rows_returned=0),
+                details=QueryDetails(database=detect_database_name(), execution_time_ms=0, rows_returned=0),
                 tables_used=generation.tables_used,
                 history_id=blocked_row.id,
             )
@@ -254,7 +254,7 @@ def run_query(
             rows=[],
             chart=ChartConfig(chart_type="table"),
             explanation="",
-            details=QueryDetails(database=prefs.database_display_name, execution_time_ms=0, rows_returned=0),
+            details=QueryDetails(database=detect_database_name(tables_used=generation.tables_used), execution_time_ms=0, rows_returned=0),
             tables_used=generation.tables_used,
             history_id=history_row.id,
         )
@@ -280,7 +280,7 @@ def run_query(
             rows=[],
             chart=ChartConfig(chart_type="table"),
             explanation="",
-            details=QueryDetails(database=prefs.database_display_name, execution_time_ms=0, rows_returned=0),
+            details=QueryDetails(database=detect_database_name(tables_used=generation.tables_used), execution_time_ms=0, rows_returned=0),
             tables_used=generation.tables_used,
             history_id=history_row.id,
         )
@@ -346,7 +346,7 @@ def run_query(
         ),
         explanation=explanation,
         details=QueryDetails(
-            database=prefs.database_display_name,
+            database=detect_database_name(tables_used=generation.tables_used),
             execution_time_ms=round(elapsed_ms, 2),
             rows_returned=len(rows),
         ),
@@ -398,7 +398,7 @@ def _propose_write(
             rows=[],
             chart=ChartConfig(chart_type="table"),
             explanation="",
-            details=QueryDetails(database="PostgreSQL", execution_time_ms=0, rows_returned=0),
+            details=QueryDetails(database=detect_database_name(), execution_time_ms=0, rows_returned=0),
             tables_used=generation.tables_used,
             history_id=row.id,
         )
@@ -439,7 +439,10 @@ def _propose_write(
         chart=ChartConfig(chart_type="table"),
         explanation="",
         details=QueryDetails(
-            database="PostgreSQL", execution_time_ms=0, rows_returned=0, query_type="Write (needs confirmation)"
+            database=detect_database_name(tables_used=generation.tables_used),
+            execution_time_ms=0,
+            rows_returned=0,
+            query_type="Write (needs confirmation)",
         ),
         tables_used=generation.tables_used,
         history_id=row.id,

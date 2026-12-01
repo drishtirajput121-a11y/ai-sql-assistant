@@ -55,16 +55,14 @@ export default function SettingsPage() {
   // Max rows is edited as text so it can be cleared / retyped; validated before saving.
   const rows = Number(rowsText);
   const rowsValid = rowsText.trim() !== "" && Number.isInteger(rows) && rows >= MIN_ROWS && rows <= MAX_ROWS;
-  const nameValid = draft.database_display_name.trim().length > 0;
 
   const FIELDS = ["default_chart_type", "show_sql_by_default", "show_explanation_by_default"];
   const dirty =
     FIELDS.some((k) => draft[k] !== settings[k]) ||
-    draft.database_display_name.trim() !== settings.database_display_name ||
     (rowsValid && rows !== settings.max_rows);
 
   const handleSave = async () => {
-    if (!rowsValid || !nameValid) return;
+    if (!rowsValid) return;
     setSaving(true);
     setError("");
     try {
@@ -73,7 +71,6 @@ export default function SettingsPage() {
         default_chart_type: draft.default_chart_type,
         show_sql_by_default: draft.show_sql_by_default,
         show_explanation_by_default: draft.show_explanation_by_default,
-        database_display_name: draft.database_display_name.trim(),
       });
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
@@ -86,7 +83,7 @@ export default function SettingsPage() {
 
   const resetDraft = () => {
     const d = DEFAULT_SETTINGS;
-    setDraft((prev) => ({ ...prev, default_chart_type: d.default_chart_type, show_sql_by_default: d.show_sql_by_default, show_explanation_by_default: d.show_explanation_by_default, database_display_name: d.database_display_name }));
+    setDraft((prev) => ({ ...prev, default_chart_type: d.default_chart_type, show_sql_by_default: d.show_sql_by_default, show_explanation_by_default: d.show_explanation_by_default }));
     setRowsText(String(d.max_rows));
     setSaved(false);
   };
@@ -206,22 +203,23 @@ export default function SettingsPage() {
                 </p>
               </div>
 
-              {/* DB display name */}
+              {/* Auto-detected database engine (read-only) */}
               <div>
-                <label htmlFor="db-name" className="mb-1.5 flex items-center gap-2 text-sm font-medium text-slate-700">
+                <label className="mb-1.5 flex items-center gap-2 text-sm font-medium text-slate-700">
                   <Database size={14} className="text-slate-400" />
-                  Database Display Name
+                  Connected Database Engine
                 </label>
-                <input
-                  id="db-name"
-                  type="text"
-                  maxLength={40}
-                  value={draft.database_display_name}
-                  onChange={(e) => set("database_display_name", e.target.value)}
-                  className={`${FIELD} ${nameValid ? "" : "border-red-300"}`}
-                />
-                <p className={`mt-1.5 text-xs ${nameValid ? "text-slate-400" : "text-red-600"}`}>
-                  {nameValid ? `Shown in the top bar as “Connected to ${draft.database_display_name.trim()}”.` : "The name can't be empty."}
+                <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-700">
+                  <span className="flex items-center gap-2 font-medium">
+                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                    {settings.database_display_name}
+                  </span>
+                  <span className="rounded-md bg-slate-200/70 px-2 py-0.5 text-[11px] font-medium text-slate-500">
+                    Auto-detected
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs text-slate-400">
+                  Automatically detected by the system from the active database connection (cannot be changed manually).
                 </p>
               </div>
             </div>
@@ -280,7 +278,7 @@ export default function SettingsPage() {
             </button>
             <button
               onClick={handleSave}
-              disabled={saving || !dirty || !rowsValid || !nameValid}
+              disabled={saving || !dirty || !rowsValid}
               className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-brand-600 to-indigo-500 px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-brand-600/25 transition-all hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
             >
               {saving ? <Loader2 size={16} className="animate-spin" /> : saved ? <Check size={16} /> : <Save size={16} />}
