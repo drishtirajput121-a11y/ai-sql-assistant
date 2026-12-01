@@ -16,6 +16,7 @@ import WorkspacesPage from "./pages/WorkspacesPage";
 import JoinWorkspacePage from "./pages/JoinWorkspacePage";
 import { useAuth } from "./context/AuthContext";
 import { Loader2 } from "lucide-react";
+import MobileUnsupportedScreen, { isMobilePhoneDevice } from "./components/MobileUnsupportedScreen";
 
 const MIN_PANEL_WIDTH = 280;
 const MAX_PANEL_WIDTH = 520;
@@ -199,6 +200,17 @@ function AppShell() {
 export default function App() {
   const { isAuthenticated, checking } = useAuth();
   const location = useLocation();
+  const [isMobile, setIsMobile] = useState(() => isMobilePhoneDevice());
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(isMobilePhoneDevice());
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  if (isMobile) {
+    return <MobileUnsupportedScreen />;
+  }
 
   // Checking a saved token with the server — don't flash the login page at a logged-in user.
   if (checking) {
