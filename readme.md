@@ -1,162 +1,329 @@
+<div align="center">
+
 # AI SQL Assistant
 
-Ask questions about a database in plain English. The app turns them into SQL, checks the SQL
-is safe, runs it on a read-only connection, and shows the results as a table or chart.
+**Natural Language → AST-Validated SQL → Interactive Insights & Team Workspaces**
 
-| Part | Tech | Hosted on |
-|------|------|-----------|
-| `frontend/` | React, Vite, Tailwind, Recharts | **Vercel** |
-| `backend/`  | FastAPI, SQLAlchemy, sqlglot, OpenRouter (LLM) | **Render** |
-| Database    | PostgreSQL | **Neon** |
+Ask questions or request safe data modifications in plain English. The assistant retrieves relevant schema context, generates dialect-aware SQL, enforces structural AST & role-based security checks, executes safely, masks sensitive columns, and renders interactive charts and downloadable CSV reports.
 
-```
-Browser ──► Vercel (React) ──► Render (FastAPI) ──► Neon: sample_db  (read-only role, the data you query)
-                                      │
-                                      └──────────► Neon: app_db     (users, query history, settings)
+![React](https://img.shields.io/badge/React-18.2-61DAFB?style=flat-square&logo=react&logoColor=black)
+![Vite](https://img.shields.io/badge/Vite-5.4-646CFF?style=flat-square&logo=vite&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3.4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white)
+![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0-D71F00?style=flat-square&logo=sqlalchemy&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![sqlglot](https://img.shields.io/badge/SQL_Parser-sqlglot-blueviolet?style=flat-square)
+
+</div>
+
+---
+
+## Table of Contents
+
+- [Why This Project Stands Out](#-why-this-project-stands-out)
+- [System Architecture](#-system-architecture)
+- [Query & Write-Safety Flowchart](#-query--write-safety-flowchart)
+- [Entity-Relationship (ER) Diagram](#-entity-relationship-er-diagram)
+- [Workspace RBAC Permission Matrix](#-workspace-rbac-permission-matrix)
+- [Project Folder Structure](#-project-folder-structure)
+- [API Endpoints Overview](#-api-endpoints-overview)
+- [Local Development](#-local-development)
+- [Production Deployment (Neon + Render + Vercel)](#-production-deployment-neon--render--vercel)
+
+---
+
+## Why This Project Stands Out
+
+- **Defense-in-Depth SQL Security (`sqlglot` AST Validation)** — Never trusts raw LLM output. Separates read (`validator.py`) and write (`write_validator.py`) validation using structural SQL AST parsing: blocks multi-statement injection, DDL (`DROP`/`ALTER`/`TRUNCATE`), `SELECT ... INTO`, hidden write CTEs, and dangerous database functions, backed by Postgres `SET TRANSACTION READ ONLY` and per-transaction `statement_timeout`.
+- **Two-Step Confirmed Writes & Foreign-Key Cascade Planning** — Data modifications (`INSERT` / `UPDATE` / `DELETE`) never auto-execute. They generate a server-side single-use pending token (`pending_writes.py`) with row-impact estimation; if a `DELETE` hits a foreign-key constraint (`23503`), `cascade.py` plans a transactional dependent-row deletion flow for explicit user confirmation.
+- **Typo-Tolerant Lexical RAG & Self-Repair Loop** — Matches user questions to schema tables via lexical scoring (`rag/lexical.py`, `rag/retriever.py`) with zero heavy ML runtime dependencies, caches successful SQL per schema/context, and automatically feeds database syntax/column errors back to the LLM for self-repair.
+- **Multi-Tenant Workspaces & Enforced RBAC** — Supports **Admin**, **Analyst**, and **Viewer** roles, invite links (copyable or paste-to-join), and table/column-level access restrictions enforced on both read and write validation paths.
+- **Batch CSV Ingestion, PK/FK Inference & Data Masking** — Upload up to 5 CSV files simultaneously with automated NULL/duplicate cleaning, deterministic + AI Primary Key & cross-table Foreign Key inference (`constraint_judge.py`), sensitive column masking (`*** hidden ***`), and RFC 4180 CSV export with formula-injection protection.
+- **Dynamic Engine Identification & Polished UX** — Automatically detects the connected SQL engine (`PostgreSQL`, `MySQL`, `MariaDB`, `SQLite`, `SQL Server`, etc.), auto-selects visualizations (`Bar`, `Line`, `Table`) via Recharts, supports Light/Dark theming via CSS variables, and enforces a desktop/laptop experience guard.
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    U["User Browser (Desktop / Laptop)"] --> FE["Frontend (React + Vite + Tailwind + Recharts on Vercel)"]
+    FE -->|HTTPS + JWT Bearer| API["Backend API (FastAPI + SQLAlchemy + sqlglot on Render)"]
+    API -->|OpenAI SDK| LLM["OpenRouter LLM (SQL, Explain, Optimize, Constraint Inference)"]
+    API -->|Read-Only Role| TDB[("Target Database: PostgreSQL / MySQL / SQLite")]
+    API -->|Read-Write Role - Confirmed Writes Only| TDB
+    API -->|Users, Workspaces, History, CSV Tables| ADB[("App Database on Neon PostgreSQL / SQLite")]
 ```
 
 ---
 
-## Deploy
+## Query & Write-Safety Flowchart
 
-Do the steps in order: **Neon → Render → Vercel → one CORS fix**. Push this project to a GitHub repo first.
+```mermaid
+flowchart TD
+    A["User Submits Natural Language Prompt"] --> B["JWT Auth, Daily Rate Limit & Workspace Role Check"]
+    B --> C["Lexical RAG Retrieval + Scoped Schema Context"]
+    C --> D["LLM SQL Generation (with Cache Lookup)"]
+    D --> E{"Ambiguous Question?"}
+    E -->|Yes| E1["Return Helpful Clarification Prompt"]
+    E -->|No| F{"classify_sql: Read or Write?"}
 
-### 1. Neon (database)
+    F -->|Read: SELECT / UNION| G["AST Read Validator + Table/Column Restrictions"]
+    G -->|Fixable Error| G1["LLM Self-Repair Loop"]
+    G1 --> G
+    G -->|Safety Block| G2["Log Blocked Query & Return Error"]
+    G -->|Valid| H["Execute on Read-Only Transaction + Row Cap + Timeout"]
+    H --> I["Mask Sensitive CSV Columns + Select Chart Type"]
+    I --> J["Save QueryHistory & Return Table / Chart / CSV Export"]
 
-1. Create a project at [neon.tech](https://neon.tech). Pick the region closest to your Render region.
-2. **Create two databases** in the project (Console → *Databases* → *New database*):
-   - `sample_db` — the demo shop data users will query
-   - `app_db` — the app's own tables (users, history). Keep it separate: the assistant can read everything
-     in `sample_db`, so user accounts must not live there.
-3. Open the **SQL Editor**, select `sample_db`, and run these files from `backend/seed/` one after another
-   (paste each file's contents):
-   1. `01_schema_and_seed_data.sql` — creates 12 tables with dummy data
-      (300 customers, 300 orders, ~750 order items, 300 payments, 300 reviews, 300 addresses…)
-   2. `02_readonly_role.sql` — creates `readonly_user`. **Change the password in the file first.**
-   3. `03_write_role.sql` *(optional)* — only if you want the assistant to be able to INSERT/UPDATE/DELETE
-      after the user confirms. Change its password first too.
-4. Copy a connection string from Console → *Connect* (the pooled or the direct one both work). You need up to
-   three, all ending in `?sslmode=require`:
-
-   | Used for | User | Database |
-   |----------|------|----------|
-   | `TARGET_DATABASE_URL` | `readonly_user` (the password you set) | `sample_db` |
-   | `APP_DATABASE_URL` | your Neon owner user | `app_db` |
-   | `WRITE_DATABASE_URL` *(optional)* | `writer_user` | `sample_db` |
-
-   Take the host from Neon's string and swap the user, password and database name, e.g.
-   `postgresql://readonly_user:YOUR_PASSWORD@ep-xxxx.ap-southeast-1.aws.neon.tech/sample_db?sslmode=require`
-
-### 2. Render (backend)
-
-1. Get an API key at [openrouter.ai/keys](https://openrouter.ai/keys).
-2. Render dashboard → **New → Blueprint** → select your GitHub repo. It reads `render.yaml`.
-   (Prefer manual? New → Web Service, Root Directory `backend`, Build `pip install -r requirements.txt`,
-   Start `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, and add `PYTHON_VERSION=3.11.9`.)
-3. Fill in the environment variables Render asks for:
-
-   | Variable | Value |
-   |----------|-------|
-   | `TARGET_DATABASE_URL` | Neon string for `readonly_user` / `sample_db` |
-   | `APP_DATABASE_URL` | Neon string for the owner / `app_db` |
-   | `WRITE_DATABASE_URL` | *(optional)* Neon string for `writer_user`, or leave empty |
-   | `OPENROUTER_API_KEY` | your OpenRouter key |
-   | `FRONTEND_ORIGIN` | put `http://localhost:5173` for now — you'll change it in step 4 |
-   | `JWT_SECRET_KEY` | generated automatically by the blueprint |
-
-4. Deploy. When it's live, open `https://<your-service>.onrender.com/health` — you should see `{"status":"ok"}`.
-
-> **Free tier note:** Render's free instances sleep after ~15 minutes without traffic, so the first request after a
-> break takes 30–60 seconds. That's normal. Neon free databases also pause when idle and wake up automatically.
-
-### 3. Vercel (frontend)
-
-1. Vercel → **Add New → Project** → import the same repo.
-2. Set **Root Directory** to `frontend`. Framework preset: Vite (auto-detected).
-3. Add an environment variable: `VITE_API_URL` = `https://<your-service>.onrender.com` (no trailing slash).
-4. Deploy. `frontend/vercel.json` makes page refreshes on routes like `/new-query` work.
-
-### 4. Allow your frontend in the backend (CORS)
-
-In Render → your service → **Environment**, set `FRONTEND_ORIGIN` to your Vercel URL
-(e.g. `https://ai-sql-assistant.vercel.app`, no trailing slash). Several origins can be comma-separated.
-Render redeploys automatically. Open the Vercel site, sign up, and ask *"Top 5 customers by total order amount"*.
-
-### Troubleshooting
-
-| Symptom | Fix |
-|---------|-----|
-| Browser console says `CORS` / "Failed to fetch" | `FRONTEND_ORIGIN` on Render must equal the exact Vercel URL (https, no trailing slash). Redeploy after changing. |
-| Login says it can't reach the server | `VITE_API_URL` missing or wrong in Vercel. Env vars are baked in at build time — **redeploy** after changing. |
-| Render build/start fails on a DB error | Check the connection strings end with `?sslmode=require` and the password matches the role you created. |
-| First request very slow | Free-tier cold start (see note above). |
-| Schema panel is empty | `TARGET_DATABASE_URL` points to the wrong database, or `02_readonly_role.sql` wasn't run on `sample_db`. |
-| Want a fresh demo database | Re-run `01_schema_and_seed_data.sql` (it drops and recreates the tables), then `02_`/`03_` again. |
+    F -->|Write: INSERT / UPDATE / DELETE| K{"Role == Viewer?"}
+    K -->|Yes| K1["Block Modification & Log Attempt"]
+    K -->|No: Admin or Analyst| L["AST Write Validator + Restriction Checks"]
+    L -->|Invalid| L1["Log Blocked Write & Return Reason"]
+    L -->|Valid| M["Store One-Time Token & Return WriteConfirmation Card"]
+    M -->|User Clicks Yes| N["Re-Verify Role, Scope & Restrictions -> Execute in Transaction"]
+    N -->|FK Violation 23503| N1["Cascade Planner Offers Dependent Delete Confirmation"]
+    N -->|Success| O["Return Affected Count + Masked Post-Write Table Preview + CSV Download"]
+```
 
 ---
 
-## Run locally
+## Entity-Relationship (ER) Diagram
 
-**With Docker** (Postgres + backend):
+Schema defined in [`backend/app/db/models.py`](backend/app/db/models.py) for authentication, workspace collaboration, CSV metadata, query auditing, and user preferences:
+
+```mermaid
+erDiagram
+    USERS {
+        string id PK
+        string name
+        string email UK
+        string password_hash
+        datetime created_at
+    }
+
+    USER_SETTINGS {
+        string user_id PK
+        string theme
+        int max_rows
+        string default_chart_type
+        boolean show_sql_by_default
+        boolean show_explanation_by_default
+        string database_display_name
+    }
+
+    WORKSPACES {
+        string id PK
+        string name
+        text description
+        string owner_id FK
+        text restricted_tables
+        text restricted_columns
+        datetime created_at
+    }
+
+    WORKSPACE_MEMBERS {
+        string id PK
+        string workspace_id FK
+        string user_id FK
+        string role
+        string invited_by
+        datetime joined_at
+    }
+
+    WORKSPACE_INVITES {
+        string id PK
+        string workspace_id FK
+        string token UK
+        string email
+        string role
+        datetime expires_at
+        boolean used
+        string created_by FK
+        datetime created_at
+    }
+
+    CSV_UPLOADS {
+        string id PK
+        string user_id FK
+        string workspace_id FK
+        string filename
+        string table_name
+        int row_count
+        text column_info
+        text sensitive_columns
+        datetime created_at
+    }
+
+    QUERY_HISTORY {
+        string id PK
+        string session_id
+        string workspace_id FK
+        text question
+        text generated_sql
+        text explanation
+        boolean is_blocked
+        text block_reason
+        string chart_type
+        int rows_returned
+        float execution_time_ms
+        text tables_used
+        boolean is_deleted
+        datetime created_at
+    }
+
+    USERS ||--o| USER_SETTINGS : "has preferences"
+    USERS ||--o{ WORKSPACES : "owns"
+    USERS ||--o{ WORKSPACE_MEMBERS : "joins as member"
+    WORKSPACES ||--o{ WORKSPACE_MEMBERS : "has members"
+    WORKSPACES ||--o{ WORKSPACE_INVITES : "generates invites"
+    USERS ||--o{ WORKSPACE_INVITES : "creates"
+    USERS ||--o{ CSV_UPLOADS : "uploads"
+    WORKSPACES ||--o{ CSV_UPLOADS : "hosts shared files"
+    WORKSPACES ||--o{ QUERY_HISTORY : "scopes audit log"
+```
+
+---
+
+## Workspace RBAC Permission Matrix
+
+| Capability | Admin / Owner | Analyst | Viewer |
+| :--- | :---: | :---: | :---: |
+| Run read-only queries (`SELECT`) & view data | ✅ | ✅ | ✅ |
+| Export results to CSV (with sensitive masking) | ✅ | ✅ | ✅ |
+| Run data modifications (`INSERT` / `UPDATE` / `DELETE`) | ✅ | ✅ | ❌ |
+| Subject to restricted tables & columns | ❌ *(unrestricted)* | ✅ | ✅ |
+| Upload, delete, or mask CSV files | ✅ | ❌ | ❌ |
+| Invite members, change roles, & configure restrictions | ✅ | ❌ | ❌ |
+| Delete workspace | ✅ *(owner)* | ❌ | ❌ |
+
+---
+
+## Project Folder Structure
+
+```text
+ai-sql-assistant/
+├── backend/
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── routes_auth.py         # Signup, login, JWT session user
+│   │   │   ├── routes_csv.py          # Batch CSV upload (up to 5), cleaning, masking
+│   │   │   ├── routes_explain.py      # AI plain-English explanation & query optimizer
+│   │   │   ├── routes_history.py      # Soft-deleted query history, search & stats
+│   │   │   ├── routes_query.py        # Main NL -> SQL pipeline & write proposal
+│   │   │   ├── routes_rate_limit.py   # Daily query quota enforcement (100/day)
+│   │   │   ├── routes_samples.py      # Curated sample natural-language prompts
+│   │   │   ├── routes_schema.py       # Live DB & CSV schema + FK cross-linking
+│   │   │   ├── routes_settings.py     # User preferences & auto-detected DB dialect
+│   │   │   ├── routes_workspace.py    # Workspaces, RBAC, members, invites & history
+│   │   │   └── routes_write.py        # One-time token confirmation & cascade execution
+│   │   ├── auth/                      # Password hashing (bcrypt) & JWT dependencies
+│   │   ├── context/                   # Per-session conversational follow-up memory
+│   │   ├── core/                      # OpenRouter client, prompt templates & SQL cache
+│   │   ├── db/                        # SQLAlchemy models, engines & dialect detection
+│   │   ├── rag/                       # Lexical typo-tolerant table matching & retrieval
+│   │   ├── schemas/                   # Pydantic request/response contracts
+│   │   ├── sql/                       # AST validators, executor, FK cascade & constraint judge
+│   │   ├── viz/                       # Automatic Bar / Line / Table chart selector
+│   │   ├── config.py                  # Pydantic Settings configuration
+│   │   └── main.py                    # FastAPI app, security headers, CORS & /health
+│   ├── seed/                          # SQL schema, seed data, read-only & write roles
+│   ├── tests/                         # RBAC, schema, validator, cascade & perf tests
+│   └── requirements.txt
+├── frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   │   ├── Auth/                  # Auth layout shell
+│   │   │   ├── Chat/                  # ChatInput, SQLBlock, ResultsTable, ResultsChart, WriteConfirmCard
+│   │   │   ├── Csv/                   # Multi-file CsvUploadModal with live masking preview
+│   │   │   ├── RightPanel/            # Resizable details, explanation, schema & history cards
+│   │   │   ├── Sidebar/               # Navigation, quick actions & footer
+│   │   │   ├── Topbar/                # Dynamic DB engine badge, theme toggle & account menu
+│   │   │   ├── Workspace/             # CreateWorkspaceModal, JoinByLinkModal, ShareWorkspaceModal, MemberList
+│   │   │   ├── LimitReachedModal.jsx
+│   │   │   └── MobileUnsupportedScreen.jsx
+│   │   ├── context/                   # AuthContext & SettingsContext (light/dark theme)
+│   │   ├── pages/                     # Home, NewQuery, DatabaseSchema, Workspaces, History, Settings, Auth
+│   │   ├── services/api.js            # Typed API client with JWT & workspace scoping
+│   │   ├── utils/csv.js               # RFC 4180 CSV builder with formula-injection protection
+│   │   ├── App.jsx                    # Router, mobile guard & workspace state
+│   │   └── index.css                  # Light/Dark CSS variable theme definitions
+│   └── package.json
+├── docker-compose.yml                 # Local Postgres 16 + FastAPI dev stack
+├── render.yaml                        # Render Blueprint configuration
+└── readme.md
+```
+
+---
+
+## API Endpoints Overview
+
+| Group | Endpoints | Purpose |
+| :--- | :--- | :--- |
+| **Auth** | `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me` | Account registration, bcrypt verification & JWT issuance |
+| **Query & Write** | `POST /api/query`, `POST /api/query/confirm` | NL → SQL execution, RBAC checks, & confirmed writes with cascade |
+| **Explain & Optimize** | `POST /api/explain`, `POST /api/explain-simple`, `POST /api/optimize` | Plain-English query breakdown & index/SQL tuning tips |
+| **CSV Data** | `POST /api/csv/upload`, `GET /api/csv/uploads`, `PUT /api/csv/uploads/{id}/sensitive`, `DELETE /api/csv/uploads/{id}` | Batch upload (up to 5 files), NULL/duplicate cleaning & column masking |
+| **Schema** | `GET /api/schema`, `POST /api/schema/refresh` | Scoped table/column introspection & cross-table FK links |
+| **Workspaces** | `GET/POST /api/workspaces`, `PUT/DELETE /api/workspaces/{id}`, `POST /invite`, `GET/POST /join/{token}`, `PUT/DELETE /members/{uid}` | Multi-tenant teams, RBAC roles, invite links & table/column restrictions |
+| **History & Settings** | `GET/DELETE /api/history`, `GET /api/rate-limit`, `GET/PUT /api/settings`, `GET /api/samples`, `GET /health` | Audit logs, daily quota, preferences & dynamic DB health check |
+
+---
+
+## Local Development
+
+### Option 1: Docker Compose (Postgres + Backend)
 
 ```bash
-cp backend/.env.example backend/.env      # set OPENROUTER_API_KEY
-docker compose up --build                 # API on http://localhost:8000 (docs at /docs)
+cp backend/.env.example backend/.env      # Set OPENROUTER_API_KEY and JWT_SECRET_KEY
+docker compose up --build                 # FastAPI running at http://localhost:8000 (/docs)
 
-cd frontend && npm install && npm run dev # http://localhost:5173
+cd frontend
+npm install && npm run dev                # React UI running at http://localhost:5173
 ```
 
-**Without Docker:** create a local Postgres database, run the three files in `backend/seed/` on it, then:
+### Option 2: Manual Setup
 
-```bash
-cd backend
-python -m venv venv && source venv/bin/activate     # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env                                 # fill in OPENROUTER_API_KEY and the DB URLs
-uvicorn app.main:app --reload
-```
-
-Tests: `cd backend && pytest -q` and `cd frontend && node scripts/test-csv.mjs`.
+1. **Backend (`backend/`)**
+   ```bash
+   cd backend
+   python -m venv venv
+   # Windows: venv\Scripts\activate   |   macOS/Linux: source venv/bin/activate
+   pip install -r requirements.txt
+   cp .env.example .env                   # Configure TARGET_DATABASE_URL, OPENROUTER_API_KEY, JWT_SECRET_KEY
+   uvicorn app.main:app --reload
+   ```
+2. **Frontend (`frontend/`)**
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+3. **Optional Seed Data**: Execute `backend/seed/01_schema_and_seed_data.sql`, `02_readonly_role.sql`, and optionally `03_write_role.sql` on your target PostgreSQL database.
 
 ---
 
-## How it works
+## Production Deployment (Neon + Render + Vercel)
 
-1. **Table picking** — typo-tolerant name matching (`backend/app/rag/lexical.py`), so "ordersa" finds `orders`
-   and `orders` beats `order_items`. With ≤15 tables the model sees every table (best matches first).
-2. **SQL generation** — an LLM call at `temperature=0`, so the same question gives the same SQL. Repeat questions
-   are served from a cache.
-3. **Validation** — `sqlglot` parses the SQL; anything that isn't a single, safe `SELECT` on known tables is blocked.
-   This is deterministic code, not an LLM judgment.
-4. **Execution** — runs as the read-only database role inside a `READ ONLY` transaction with a row limit and a
-   statement timeout. Even a validator bug can't write data.
-5. **Self-repair** — if Postgres rejects the SQL, the model sees the error and retries once.
-6. **Charts** — the best chart type is chosen from the result's column types and size.
-7. **Data changes** (optional) — "delete…/update…" requests are validated, shown for confirmation, and only run
-   through the separate `writer_user` role after the user clicks Yes.
+Deploy in order: **Neon → Render → Vercel → CORS Origin**.
 
-## Project layout
+### 1. Neon (PostgreSQL)
+1. Create a Neon project and create two databases:
+   - `app_db` — stores users, workspaces, query history, settings, and uploaded CSV tables (`APP_DATABASE_URL`).
+   - `sample_db` *(optional if using only CSV uploads)* — demo e-commerce tables (`TARGET_DATABASE_URL`, optionally `WRITE_DATABASE_URL`).
+2. If seeding `sample_db`, run `01_schema_and_seed_data.sql`, `02_readonly_role.sql`, and optionally `03_write_role.sql` in the Neon SQL Editor (updating passwords first).
 
-```
-backend/
-  app/api/      HTTP routes (auth, query, history, schema, write, settings, …)
-  app/sql/      generator, validator, executor, schema introspection
-  app/rag/      table matching        app/core/   LLM client + prompts
-  app/auth/     login (JWT)           app/db/     engines + app-database models
-  seed/         schema + 300-row dummy data, DB roles, generate_seed_data.py
-  tests/
-frontend/
-  src/pages/    screens              src/components/   UI pieces
-  src/services/api.js   all backend calls (reads VITE_API_URL)
-render.yaml     Render blueprint      docker-compose.yml   local development only
-```
+### 2. Render (Backend)
+1. Connect this repository in Render via **New → Blueprint** (`render.yaml`) or create a Web Service with Root Directory `backend`, Build Command `pip install -r requirements.txt`, Start Command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, and `PYTHON_VERSION=3.11.9`.
+2. Set environment variables:
+   - `APP_DATABASE_URL` — Neon owner connection string (`?sslmode=require`)
+   - `TARGET_DATABASE_URL` — Neon read-only connection string (`?sslmode=require`)
+   - `WRITE_DATABASE_URL` *(optional)* — Neon writer connection string
+   - `OPENROUTER_API_KEY` — OpenRouter API key
+   - `JWT_SECRET_KEY` — random secret (`python -c "import secrets; print(secrets.token_urlsafe(48))"`)
+   - `FRONTEND_ORIGIN` — your Vercel URL (no trailing slash)
 
-To change the dummy data, edit `backend/seed/generate_seed_data.py` and run `python seed/generate_seed_data.py`
-from `backend/` — it regenerates `01_schema_and_seed_data.sql`.
-
-## Download CSV
-
-The **Download CSV** button saves the rows shown on screen (at most your *Maximum Rows Returned* setting) as
-`<question>_<date>.csv`. It is built in the browser — nothing extra is sent to the server. Opens correctly in Excel
-(UTF-8 BOM, CRLF), and text starting with `=`, `+`, `-` or `@` is prefixed with `'` so a spreadsheet can't run it as
-a formula.
+### 3. Vercel (Frontend)
+1. Import the repository in Vercel with **Root Directory** set to `frontend` (Vite preset).
+2. Add environment variable `VITE_API_URL` = `https://<your-render-service>.onrender.com` (no trailing slash).
+3. Deploy, then verify `FRONTEND_ORIGIN` in Render matches your live Vercel domain.
