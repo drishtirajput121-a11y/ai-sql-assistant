@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bell, ChevronDown, LogOut, Moon, Sun } from "lucide-react";
+import { ChevronDown, LogOut, Moon, Sun } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { getInitials, useAuth } from "../../context/AuthContext";
 import { useSettings } from "../../context/SettingsContext";
@@ -47,10 +47,6 @@ export default function Topbar() {
         className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
       >
         {isDark ? <Sun size={18} /> : <Moon size={18} />}
-      </button>
-
-      <button className="rounded-full p-2 text-slate-500 hover:bg-slate-100">
-        <Bell size={18} />
       </button>
 
       {/* Logged-in user: name + avatar come from the account, with a log-out menu */}
