@@ -54,7 +54,7 @@ export default function HomePage() {
 
           <button
             onClick={() => setShowCsvUpload(true)}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3.5 text-sm font-semibold text-slate-700 shadow-sm transition-all hover:border-brand-500 hover:bg-slate-50 hover:text-brand-600"
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-surface px-5 py-3.5 text-sm font-semibold text-slate-700 shadow-sm transition-all hover:border-brand-500 hover:bg-slate-50 hover:text-brand-600"
           >
             <Upload size={18} className="text-brand-600" />
             Upload CSV
@@ -62,7 +62,7 @@ export default function HomePage() {
 
           <button
             onClick={() => navigate("/workspaces")}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3.5 text-sm font-semibold text-slate-700 shadow-sm transition-all hover:border-brand-500 hover:bg-slate-50 hover:text-brand-600"
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-surface px-5 py-3.5 text-sm font-semibold text-slate-700 shadow-sm transition-all hover:border-brand-500 hover:bg-slate-50 hover:text-brand-600"
           >
             <Users size={18} className="text-brand-600" />
             Workspaces

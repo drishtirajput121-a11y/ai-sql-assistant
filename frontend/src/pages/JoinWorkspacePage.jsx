@@ -48,7 +48,7 @@ export default function JoinWorkspacePage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
-      <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-8 shadow-lg text-center">
+      <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-surface p-8 shadow-lg text-center">
         <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-indigo-500">
           <Users size={28} className="text-white" />
         </div>

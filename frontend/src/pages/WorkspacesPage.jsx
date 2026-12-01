@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { Users, Plus, Share2, Trash2, ChevronRight, History, Database, Shield, Lock, Check, FileSpreadsheet, Upload, Key, Sparkles } from "lucide-react";
+import { Users, Plus, Share2, Trash2, ChevronRight, History, Database, Shield, Lock, Check, FileSpreadsheet, Upload, Key, Sparkles, Link2 } from "lucide-react";
 import { fetchWorkspaces, deleteWorkspace, fetchWorkspaceMembers, fetchWorkspaceHistory, updateWorkspace, fetchSchema } from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import CreateWorkspaceModal from "../components/Workspace/CreateWorkspaceModal";
+import JoinByLinkModal from "../components/Workspace/JoinByLinkModal";
 import ShareWorkspaceModal from "../components/Workspace/ShareWorkspaceModal";
 import MemberList from "../components/Workspace/MemberList";
 import CsvUploadModal from "../components/Csv/CsvUploadModal";
@@ -27,6 +28,7 @@ export default function WorkspacesPage() {
   const [workspaces, setWorkspaces] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
+  const [showJoinLink, setShowJoinLink] = useState(false);
   const [shareTarget, setShareTarget] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
   const [members, setMembers] = useState({});
@@ -132,17 +134,25 @@ export default function WorkspacesPage() {
 
   return (
     <div className="flex min-h-full flex-col px-4 py-8 sm:px-8">
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-800">Workspaces</h1>
           <p className="mt-1 text-sm text-slate-500">Collaborate with your team on shared database queries.</p>
         </div>
-        <button
-          onClick={() => setShowCreate(true)}
-          className="flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-700"
-        >
-          <Plus size={16} /> New Workspace
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setShowJoinLink(true)}
+            className="flex items-center gap-2 rounded-xl border border-slate-300 bg-surface px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <Link2 size={16} className="text-brand-600" /> Add Link
+          </button>
+          <button
+            onClick={() => setShowCreate(true)}
+            className="flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-700"
+          >
+            <Plus size={16} /> Create Workspace
+          </button>
+        </div>
       </div>
 
       {loading ? (
@@ -150,13 +160,21 @@ export default function WorkspacesPage() {
       ) : workspaces.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
           <Database size={40} className="text-slate-300" />
-          <p className="text-slate-500">No workspaces yet. Create one to start collaborating.</p>
-          <button
-            onClick={() => setShowCreate(true)}
-            className="flex items-center gap-2 rounded-xl border border-brand-300 px-4 py-2 text-sm font-medium text-brand-600 hover:bg-brand-50"
-          >
-            <Plus size={15} /> Create Workspace
-          </button>
+          <p className="text-slate-500">No workspaces yet. Create one or join with an invite link.</p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              onClick={() => setShowCreate(true)}
+              className="flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
+            >
+              <Plus size={15} /> Create Workspace
+            </button>
+            <button
+              onClick={() => setShowJoinLink(true)}
+              className="flex items-center gap-2 rounded-xl border border-brand-300 px-4 py-2 text-sm font-medium text-brand-600 hover:bg-brand-50"
+            >
+              <Link2 size={15} /> Add Link
+            </button>
+          </div>
         </div>
       ) : (
         <div className="space-y-3">
@@ -216,11 +234,10 @@ export default function WorkspacesPage() {
                       <button
                         key={tab}
                         onClick={() => handleTabChange(ws.id, tab)}
-                        className={`flex items-center gap-1.5 rounded-t-lg px-3 py-2 text-xs font-medium transition-colors ${
-                          activeTab[ws.id] === tab
+                        className={`flex items-center gap-1.5 rounded-t-lg px-3 py-2 text-xs font-medium transition-colors ${activeTab[ws.id] === tab
                             ? "border-b-2 border-brand-500 text-brand-600"
                             : "text-slate-500 hover:text-slate-700"
-                        }`}
+                          }`}
                       >
                         {tab === "files" ? (
                           <FileSpreadsheet size={13} />
@@ -255,7 +272,7 @@ export default function WorkspacesPage() {
                             </div>
                           ) : (
                             schemas[ws.id].tables.map((t) => (
-                              <div key={t.upload_id} className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs shadow-sm">
+                              <div key={t.upload_id} className="rounded-xl border border-slate-200 bg-surface p-3.5 text-xs shadow-sm">
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="flex min-w-0 items-center gap-2">
                                     <FileSpreadsheet size={15} className="shrink-0 text-emerald-600" />
@@ -301,7 +318,7 @@ export default function WorkspacesPage() {
                             {schemas[ws.id].tables.length > 0 && (
                               <button
                                 onClick={() => navigate(`/database-schema?workspace=${ws.id}`)}
-                                className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-surface px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                               >
                                 <Database size={13} /> Open full schema
                               </button>
@@ -345,7 +362,7 @@ export default function WorkspacesPage() {
                       ) : (
                         <div className="space-y-2.5">
                           {history[ws.id].map((h) => (
-                            <div key={h.id} className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm text-xs">
+                            <div key={h.id} className="rounded-xl border border-slate-200 bg-surface p-3.5 shadow-sm text-xs">
                               <div className="flex items-start justify-between gap-2">
                                 <p className="font-semibold text-slate-800">{h.question}</p>
                                 {h.is_blocked ? (
@@ -402,7 +419,7 @@ export default function WorkspacesPage() {
                           <p className="font-semibold text-blue-800">Analyst</p>
                           <p className="mt-0.5 text-slate-500">Can view and modify data (SELECT, INSERT, UPDATE, DELETE) on allowed tables &amp; columns.</p>
                         </div>
-                        <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                        <div className="rounded-lg border border-slate-200 bg-surface p-2.5">
                           <p className="font-semibold text-slate-800">Viewer</p>
                           <p className="mt-0.5 text-slate-500">Read-only access — can view data, schemas &amp; shared history. Modifications blocked.</p>
                         </div>
@@ -426,7 +443,7 @@ export default function WorkspacesPage() {
                               }));
                             }}
                             placeholder="e.g. audit_logs, secrets, billing_records"
-                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 placeholder-slate-400 focus:border-brand-500 focus:outline-none disabled:bg-slate-100"
+                            className="w-full rounded-lg border border-slate-300 bg-surface px-3 py-2 text-xs text-slate-800 placeholder-slate-400 focus:border-brand-500 focus:outline-none disabled:bg-slate-100"
                           />
                           <p className="mt-0.5 text-[11px] text-slate-400">
                             Queries trying to SELECT or read from these tables will be rejected with an access-denied error.
@@ -449,7 +466,7 @@ export default function WorkspacesPage() {
                               }));
                             }}
                             placeholder="e.g. ssn, credit_card, password_hash, salary"
-                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 placeholder-slate-400 focus:border-brand-500 focus:outline-none disabled:bg-slate-100"
+                            className="w-full rounded-lg border border-slate-300 bg-surface px-3 py-2 text-xs text-slate-800 placeholder-slate-400 focus:border-brand-500 focus:outline-none disabled:bg-slate-100"
                           />
                           <p className="mt-0.5 text-[11px] text-slate-400">
                             Queries requesting or filtering on these column names will be safely blocked by AST validation.
@@ -488,6 +505,17 @@ export default function WorkspacesPage() {
           onCreated={(ws) => {
             setShowCreate(false);
             load();
+          }}
+        />
+      )}
+
+      {showJoinLink && (
+        <JoinByLinkModal
+          onClose={() => setShowJoinLink(false)}
+          onJoined={(ws) => {
+            setShowJoinLink(false);
+            load();
+            if (ws?.id) handleExpand(ws);
           }}
         />
       )}

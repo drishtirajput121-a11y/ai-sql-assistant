@@ -68,7 +68,7 @@ export default function MemberList({ members, workspaceId, ownerId, currentUserI
         return (
           <div
             key={m.user_id}
-            className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm transition-all hover:border-slate-300"
+            className="flex items-center justify-between rounded-xl border border-slate-200 bg-surface p-3.5 shadow-sm transition-all hover:border-slate-300"
           >
             <div className="flex items-center gap-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold uppercase text-slate-700">

@@ -261,7 +261,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
               onClick={() => setActiveTab("upload")}
               className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition-colors ${
                 activeTab === "upload"
-                  ? "bg-white text-slate-800 shadow-sm"
+                  ? "bg-surface text-slate-800 shadow-sm"
                   : "text-slate-500 hover:text-slate-700"
               }`}
             >
@@ -271,7 +271,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
               onClick={() => setActiveTab("stored")}
               className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition-colors ${
                 activeTab === "stored"
-                  ? "bg-white text-slate-800 shadow-sm"
+                  ? "bg-surface text-slate-800 shadow-sm"
                   : "text-slate-500 hover:text-slate-700"
               }`}
             >
@@ -302,7 +302,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                 {storedFiles.map((f) => (
                   <div
                     key={f.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"
+                    className="flex items-center justify-between rounded-xl border border-slate-200 bg-surface p-3.5 shadow-sm"
                   >
                     <div className="flex items-center gap-3">
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-indigo-500 text-white">
@@ -459,7 +459,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                   {selectedFiles.map((f, idx) => (
                     <div
                       key={`${f.name}-${idx}`}
-                      className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs shadow-xs"
+                      className="flex items-center justify-between rounded-lg border border-slate-200 bg-surface px-3 py-2 text-xs shadow-xs"
                     >
                       <div className="flex items-center gap-2 overflow-hidden pr-2">
                         <FileText size={15} className="shrink-0 text-brand-600" />
@@ -490,7 +490,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                 <Filter size={13} className="text-brand-600" /> Automated Data Cleaning Options
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                <label className="flex items-center gap-2 cursor-pointer p-1 rounded hover:bg-white/60">
+                <label className="flex items-center gap-2 cursor-pointer p-1 rounded hover:bg-surface/60">
                   <input
                     type="checkbox"
                     checked={removeNulls}
@@ -502,7 +502,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                     <p className="text-[11px] text-slate-400">Drops rows that contain missing or empty values</p>
                   </div>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer p-1 rounded hover:bg-white/60">
+                <label className="flex items-center gap-2 cursor-pointer p-1 rounded hover:bg-surface/60">
                   <input
                     type="checkbox"
                     checked={removeDuplicates}
@@ -562,8 +562,8 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                       onClick={() => setActiveResultIdx(idx)}
                       className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
                         activeResultIdx === idx
-                          ? "bg-white text-brand-700 shadow-sm border border-slate-200 font-bold"
-                          : "text-slate-600 hover:bg-white/60 hover:text-slate-900"
+                          ? "bg-surface text-brand-700 shadow-sm border border-slate-200 font-bold"
+                          : "text-slate-600 hover:bg-surface/60 hover:text-slate-900"
                       }`}
                     >
                       <FileText size={13} className={activeResultIdx === idx ? "text-brand-600" : "text-slate-400"} />
@@ -605,7 +605,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                 </button>
                 <button
                   onClick={() => handleDeleteFile(activeTable.id)}
-                  className="flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+                  className="flex items-center gap-1 rounded-lg border border-red-200 bg-surface px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
                 >
                   <Trash2 size={13} /> Delete File
                 </button>
@@ -614,17 +614,17 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
 
             {/* Cleaning Statistics Grid */}
             <div className="grid grid-cols-4 gap-2 text-center text-xs">
-              <div className="rounded-xl border border-slate-200 bg-white p-2.5">
+              <div className="rounded-xl border border-slate-200 bg-surface p-2.5">
                 <p className="text-lg font-bold text-slate-800">{activeTable.original_rows || activeTable.row_count}</p>
                 <p className="text-[11px] text-slate-400">Original Rows</p>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-white p-2.5">
+              <div className="rounded-xl border border-slate-200 bg-surface p-2.5">
                 <p className="text-lg font-bold text-brand-600">{activeTable.row_count}</p>
                 <p className="text-[11px] text-slate-400">Clean Stored Rows</p>
               </div>
               <div
                 className={`rounded-xl border p-2.5 ${
-                  activeTable.null_rows_removed > 0 ? "border-amber-200 bg-amber-50/50" : "border-slate-200 bg-white"
+                  activeTable.null_rows_removed > 0 ? "border-amber-200 bg-amber-50/50" : "border-slate-200 bg-surface"
                 }`}
               >
                 <p className="text-lg font-bold text-amber-700">{activeTable.null_rows_removed || 0}</p>
@@ -632,7 +632,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
               </div>
               <div
                 className={`rounded-xl border p-2.5 ${
-                  activeTable.duplicates_removed > 0 ? "border-amber-200 bg-amber-50/50" : "border-slate-200 bg-white"
+                  activeTable.duplicates_removed > 0 ? "border-amber-200 bg-amber-50/50" : "border-slate-200 bg-surface"
                 }`}
               >
                 <p className="text-lg font-bold text-amber-700">{activeTable.duplicates_removed || 0}</p>
@@ -754,7 +754,7 @@ export default function CsvUploadModal({ onClose, onSuccess, workspaceId = null 
                               className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all ${
                                 isHidden
                                   ? "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100"
-                                  : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
+                                  : "border-slate-200 bg-surface text-slate-600 hover:border-slate-300 hover:bg-slate-50"
                               }`}
                             >
                               {isHidden ? <EyeOff size={13} className="text-amber-600" /> : <Eye size={13} className="text-slate-400" />}

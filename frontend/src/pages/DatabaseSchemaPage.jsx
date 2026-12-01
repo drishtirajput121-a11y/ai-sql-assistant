@@ -140,7 +140,7 @@ function TableNode({ table, inWorkspace, onDelete, deleting }) {
               <button
                 onClick={() => onDelete(table)}
                 disabled={deleting}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 shadow-sm hover:border-red-300 hover:bg-red-50 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-surface px-3 py-1.5 text-xs font-semibold text-red-600 shadow-sm hover:border-red-300 hover:bg-red-50 disabled:opacity-50"
               >
                 <Trash2 size={13} />
                 {deleting ? "Deleting…" : "Delete this file"}
@@ -362,7 +362,7 @@ export default function DatabaseSchemaPage() {
             )}
             <button
               onClick={() => navigate(inWorkspace ? "/workspaces" : "/")}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50"
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-surface px-5 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50"
             >
               {inWorkspace ? "Back to Workspaces" : "Go to Home"}
             </button>
