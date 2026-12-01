@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import Sidebar from "./components/Sidebar/Sidebar";
 import Topbar from "./components/Topbar/Topbar";
@@ -54,6 +54,21 @@ function AppShell() {
   // A question waiting to be dropped into the chat input
   // (set by Sample Queries and by "Run again" in History).
   const [prefill, setPrefill] = useState("");
+
+  // Active query workspace ("": personal space, or workspace UUID).
+  // Persisted per browser so joining/opening a workspace keeps its permissions enforced.
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState(
+    () => localStorage.getItem("activeWorkspaceId") || ""
+  );
+  const updateActiveWorkspaceId = useCallback((id) => {
+    const next = id || "";
+    setActiveWorkspaceId(next);
+    if (next) {
+      localStorage.setItem("activeWorkspaceId", next);
+    } else {
+      localStorage.removeItem("activeWorkspaceId");
+    }
+  }, []);
 
   const askInChat = (question) => {
     setPrefill(question);
@@ -131,6 +146,8 @@ function AppShell() {
                   prefill={prefill}
                   onPrefillUsed={() => setPrefill("")}
                   onQueryDone={() => setHistoryVersion((v) => v + 1)}
+                  activeWorkspaceId={activeWorkspaceId}
+                  onWorkspaceChange={updateActiveWorkspaceId}
                 />
               }
             />

@@ -72,7 +72,13 @@ def _is_trivially_true(condition: exp.Expression) -> bool:
     return False
 
 
-def validate_write_sql(sql: str, allowed_tables: set[str], schema: dict | None = None) -> WriteValidation:
+def validate_write_sql(
+    sql: str,
+    allowed_tables: set[str],
+    schema: dict | None = None,
+    restricted_tables: set[str] | None = None,
+    restricted_columns: set[str] | None = None,
+) -> WriteValidation:
     cleaned = sql.strip().rstrip(";")
     if not cleaned:
         return WriteValidation(False, "No statement was generated.")
@@ -111,6 +117,14 @@ def validate_write_sql(sql: str, allowed_tables: set[str], schema: dict | None =
             False, f"Statement references unknown table(s): {', '.join(sorted(unknown_tables))}."
         )
 
+    if restricted_tables:
+        hit_tables = {t.lower() for t in tables} & {t.lower() for t in restricted_tables}
+        if hit_tables:
+            return WriteValidation(
+                False,
+                f"Access restricted: You do not have permission to modify table(s): {', '.join(sorted(hit_tables))}.",
+            )
+
     valid_columns: set[str] = set()
     if schema is not None:
         for table_name in tables:
@@ -127,6 +141,14 @@ def validate_write_sql(sql: str, allowed_tables: set[str], schema: dict | None =
     if isinstance(statement, exp.Insert) and isinstance(statement.this, exp.Schema):
         referenced |= {i.name for i in statement.this.expressions if getattr(i, "name", None)}
     aliases = {a.alias for a in statement.find_all(exp.Alias) if a.alias}
+
+    if restricted_columns:
+        hit_columns = {c.lower() for c in referenced} & {c.lower() for c in restricted_columns}
+        if hit_columns:
+            return WriteValidation(
+                False,
+                f"Access restricted: You do not have permission to modify column(s): {', '.join(sorted(hit_columns))}.",
+            )
 
     unknown_columns = referenced - valid_columns - aliases
     if unknown_columns:

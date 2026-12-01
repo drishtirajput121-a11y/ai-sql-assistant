@@ -290,10 +290,20 @@ export default function DatabaseSchemaPage() {
             </button>
           )}
 
-          {!canUploadMore && hasFiles && (
+          {!canUploadMore && hasFiles && (!inWorkspace || canUploadToWorkspace) && (
             <span className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-500">
               5/5 Files Uploaded (Limit reached)
             </span>
+          )}
+
+          {inWorkspace && (
+            <button
+              onClick={() => navigate(`/new-query?workspace=${workspaceId}`)}
+              className="flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-brand-700"
+            >
+              <Sparkles size={15} />
+              Query Workspace
+            </button>
           )}
 
           {hasFiles && (

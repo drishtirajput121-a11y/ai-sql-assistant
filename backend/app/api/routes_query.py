@@ -28,6 +28,8 @@ from app.schemas.query import (
 from app.sql import generator, validator, executor, schema_introspector, write_validator, pending_writes, sql_text
 from app.config import settings
 from app.api.routes_settings import get_user_prefs
+from app.api.routes_csv import mask_sensitive_csv_rows
+from app.api.routes_workspace import workspace_restrictions
 from app.auth.deps import get_current_user
 from app.viz import chart_selector
 from app.core import llm_client
@@ -90,46 +92,27 @@ def run_query(
 
     # ── Workspace & Role permission checks ──
     # If no workspace_id is provided, the user is in their personal workspace where they are owner/admin.
-    user_role = "admin" if not payload.workspace_id else "analyst"
+    user_role = "admin" if not payload.workspace_id else "viewer"
     restricted_tables = None
     restricted_columns = None
     if payload.workspace_id:
         ws = db.get(Workspace, payload.workspace_id)
         if not ws:
             raise HTTPException(404, "Workspace not found.")
-        if ws:
-            if ws.owner_id == user.id:
-                user_role = "admin"
-            else:
-                m = db.query(WorkspaceMember).filter(
-                    WorkspaceMember.workspace_id == payload.workspace_id,
-                    WorkspaceMember.user_id == user.id
-                ).first()
-                if not m:
-                    raise HTTPException(403, "You are not a member of this workspace.")
-                user_role = m.role
+        if ws.owner_id == user.id:
+            user_role = "admin"
+        else:
+            m = db.query(WorkspaceMember).filter(
+                WorkspaceMember.workspace_id == payload.workspace_id,
+                WorkspaceMember.user_id == user.id
+            ).first()
+            if not m:
+                raise HTTPException(403, "You are not a member of this workspace.")
+            normalized = (m.role or "viewer").strip().lower()
+            user_role = normalized if normalized in ("admin", "analyst", "viewer") else "viewer"
 
-            if ws.restricted_tables:
-                restricted_tables = {t.strip().lower() for t in ws.restricted_tables.split(",") if t.strip()}
-            if ws.restricted_columns:
-                restricted_columns = {c.strip().lower() for c in ws.restricted_columns.split(",") if c.strip()}
-
-    if user_role == "viewer":
-        return QueryResponse(
-            intro="Permission restricted: Viewers have read-only access in this workspace.",
-            sql="",
-            validation=ValidationResult(
-                passed=False,
-                message="Permission denied: Viewers cannot execute SQL queries in this workspace. Please ask an Admin or Analyst."
-            ),
-            columns=[],
-            rows=[],
-            chart=ChartConfig(chart_type="table"),
-            explanation="",
-            details=QueryDetails(database="PostgreSQL", execution_time_ms=0, rows_returned=0),
-            tables_used=[],
-            history_id="",
-        )
+        # Restrictions apply to non-admins (analysts & viewers); admins have full access.
+        restricted_tables, restricted_columns = workspace_restrictions(ws, user_role, user.id)
 
     # 1. RAG retrieval + SQL generation
     generation = generator.generate_sql_for_question(
@@ -157,39 +140,40 @@ def run_query(
     # 1b. Does the user want to CHANGE data (INSERT/UPDATE/DELETE)? Those never
     #     run directly here. They're validated, stored server-side, and sent back with a
     #     confirmation request — see routes_write.py for what "Yes" does.
+    #     Admins and Analysts can modify data; Viewers are strictly read-only.
     if write_validator.classify_sql(generation.sql) == "write":
-        # Check if this write is targeting tables that the current user owns (e.g. personal CSV)
-        is_my_csv = False
-        if not payload.workspace_id and any(t.startswith("csv_") for t in generation.tables_used):
-            my_tables = {
-                upload.table_name
-                for upload in db.query(CsvUpload).filter(
-                    CsvUpload.user_id == user.id,
-                    CsvUpload.workspace_id.is_(None),
-                ).all()
-            }
-            is_my_csv = bool(set(generation.tables_used) & my_tables)
-
-        if user_role == "analyst" and not is_my_csv:
+        if user_role == "viewer":
+            msg = "Permission denied: Viewers can only view data (read-only). Modifying data requires Analyst or Admin permission."
+            blocked_row = QueryHistory(
+                session_id=session_id,
+                question=question,
+                generated_sql=generation.sql,
+                is_blocked=True,
+                block_reason=msg,
+                tables_used=",".join(generation.tables_used),
+                workspace_id=payload.workspace_id,
+            )
+            db.add(blocked_row)
+            db.commit()
             return QueryResponse(
-                intro="Write operation blocked by workspace permissions.",
+                intro="Modification blocked: Viewers have read-only access in this workspace.",
                 sql=generation.sql,
-                validation=ValidationResult(
-                    passed=False,
-                    message="Permission denied: Analysts can only execute read-only queries (SELECT). Write operations require Admin permission."
-                ),
+                validation=ValidationResult(passed=False, message=msg),
                 columns=[],
                 rows=[],
                 chart=ChartConfig(chart_type="table"),
                 explanation="",
                 details=QueryDetails(database="PostgreSQL", execution_time_ms=0, rows_returned=0),
                 tables_used=generation.tables_used,
-                history_id="",
+                history_id=blocked_row.id,
             )
+
         return _propose_write(
             question, session_id, generation, db,
             workspace_id=payload.workspace_id,
             user_id=str(user.id),
+            restricted_tables=restricted_tables,
+            restricted_columns=restricted_columns,
         )
 
     # The user's saved Settings: row cap, default chart type, database name.
@@ -343,27 +327,10 @@ def run_query(
         f" | repairs={repairs}" if repairs else "",
     )
 
-    # Mask any sensitive columns if querying CSV tables
-    for t in generation.tables_used:
-        if t.startswith('csv_'):
-            upload_query = db.query(CsvUpload).filter(CsvUpload.table_name == t)
-            if payload.workspace_id:
-                upload_query = upload_query.filter(CsvUpload.workspace_id == payload.workspace_id)
-            else:
-                upload_query = upload_query.filter(
-                    CsvUpload.user_id == user.id,
-                    CsvUpload.workspace_id.is_(None),
-                )
-            upload = upload_query.first()
-            if upload and upload.sensitive_columns:
-                try:
-                    sens_list = set(json.loads(upload.sensitive_columns))
-                    for r in rows:
-                        for col in columns:
-                            if col in sens_list:
-                                r[col] = '*** hidden ***'
-                except Exception:
-                    pass
+    # Mask any sensitive columns configured on CSV tables (case-insensitive)
+    mask_sensitive_csv_rows(
+        generation.tables_used, columns, rows, db, payload.workspace_id, user.id
+    )
 
     return QueryResponse(
         intro=_answer_line(len(rows), generation.tables_used, prefs.max_rows, repairs > 0),
@@ -391,6 +358,8 @@ def run_query(
 def _propose_write(
     question: str, session_id: str, generation, db: Session,
     workspace_id: str | None = None, user_id: str | None = None,
+    restricted_tables: set[str] | None = None,
+    restricted_columns: set[str] | None = None,
 ) -> QueryResponse:
     """Validate a data-changing statement and ask the user before doing anything."""
     allowed_tables = set(schema_introspector.get_all_table_names(
@@ -401,7 +370,13 @@ def _propose_write(
         user_id=user_id,
         workspace_id=str(workspace_id) if workspace_id else None,
     )
-    check = write_validator.validate_write_sql(generation.sql, allowed_tables, schema=scoped_schema)
+    check = write_validator.validate_write_sql(
+        generation.sql,
+        allowed_tables,
+        schema=scoped_schema,
+        restricted_tables=restricted_tables,
+        restricted_columns=restricted_columns,
+    )
 
     if not check.passed:
         row = QueryHistory(

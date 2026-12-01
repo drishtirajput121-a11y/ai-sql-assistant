@@ -81,6 +81,25 @@ def _require_admin(ws_id: str, user: User, db: Session) -> WorkspaceMember:
     return m
 
 
+def _require_write_access(ws_id: str, user: User, db: Session) -> WorkspaceMember:
+    """Allow workspace owner, admins, and analysts to modify data; block viewers."""
+    m = _require_member(ws_id, user, db)
+    ws = db.get(Workspace, ws_id)
+    role = (m.role or "").strip().lower()
+    if ws.owner_id != user.id and role not in ("admin", "analyst"):
+        raise HTTPException(403, "Viewers have read-only access and cannot modify data.")
+    return m
+
+
+def workspace_restrictions(ws: Optional[Workspace], role: str, user_id: str) -> tuple[Optional[set[str]], Optional[set[str]]]:
+    """Return (restricted_tables, restricted_columns) for non-admin workspace members."""
+    if ws is None or ws.owner_id == user_id or role == "admin":
+        return None, None
+    tables = {t.strip().lower() for t in ws.restricted_tables.split(",") if t.strip()} if ws.restricted_tables else None
+    cols = {c.strip().lower() for c in ws.restricted_columns.split(",") if c.strip()} if ws.restricted_columns else None
+    return tables or None, cols or None
+
+
 def workspace_admin_ids(ws: Workspace, db: Session) -> set[str]:
     """Owner + everyone with the admin role. Only these people may put files in a workspace."""
     rows = (
@@ -272,7 +291,7 @@ def update_workspace(
         ws.restricted_columns = payload.restricted_columns
     db.commit()
     db.refresh(ws)
-    return _workspace_out(ws)
+    return _workspace_out(ws, member_role="admin")
 
 
 @router.delete("/{workspace_id}")

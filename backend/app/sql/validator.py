@@ -61,11 +61,8 @@ def validate_sql(
     user_role: str | None = None,
     schema: dict | None = None,
 ) -> ValidationResult:
-    if user_role == "viewer":
-        return ValidationResult(
-            False, "Permission denied: Viewers have read-only access and cannot execute SQL queries."
-        )
-
+    # SELECT-only validation applies uniformly to all roles (including viewers,
+    # who are allowed to view data via read-only SELECT queries).
     cleaned = sql.strip().rstrip(";")
     if not cleaned:
         return ValidationResult(False, "No query was generated.")

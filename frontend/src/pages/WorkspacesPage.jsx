@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { Users, Plus, Share2, Trash2, ChevronRight, History, Database, Shield, Lock, Check, FileSpreadsheet, Upload, Key } from "lucide-react";
+import { Users, Plus, Share2, Trash2, ChevronRight, History, Database, Shield, Lock, Check, FileSpreadsheet, Upload, Key, Sparkles } from "lucide-react";
 import { fetchWorkspaces, deleteWorkspace, fetchWorkspaceMembers, fetchWorkspaceHistory, updateWorkspace, fetchSchema } from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import CreateWorkspaceModal from "../components/Workspace/CreateWorkspaceModal";
@@ -301,11 +301,17 @@ export default function WorkspacesPage() {
                             {schemas[ws.id].tables.length > 0 && (
                               <button
                                 onClick={() => navigate(`/database-schema?workspace=${ws.id}`)}
-                                className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+                                className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                               >
                                 <Database size={13} /> Open full schema
                               </button>
                             )}
+                            <button
+                              onClick={() => navigate(`/new-query?workspace=${ws.id}`)}
+                              className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+                            >
+                              <Sparkles size={13} /> Query in Chat
+                            </button>
                           </div>
                         </div>
                       )}
@@ -390,15 +396,15 @@ export default function WorkspacesPage() {
                       <div className="grid grid-cols-3 gap-2 text-xs">
                         <div className="rounded-lg border border-purple-200 bg-purple-50/50 p-2.5">
                           <p className="font-semibold text-purple-800">Admin</p>
-                          <p className="mt-0.5 text-slate-500">Full query access, can write data (if enabled) & manage workspace permissions.</p>
+                          <p className="mt-0.5 text-slate-500">Full access — view &amp; modify data, upload files, manage members &amp; permissions.</p>
                         </div>
                         <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-2.5">
                           <p className="font-semibold text-blue-800">Analyst</p>
-                          <p className="mt-0.5 text-slate-500">Read-only (SELECT) queries on non-restricted tables & columns. Write operations blocked.</p>
+                          <p className="mt-0.5 text-slate-500">Can view and modify data (SELECT, INSERT, UPDATE, DELETE) on allowed tables &amp; columns.</p>
                         </div>
                         <div className="rounded-lg border border-slate-200 bg-white p-2.5">
                           <p className="font-semibold text-slate-800">Viewer</p>
-                          <p className="mt-0.5 text-slate-500">View-only access to query results & shared history. Query execution blocked.</p>
+                          <p className="mt-0.5 text-slate-500">Read-only access — can view data, schemas &amp; shared history. Modifications blocked.</p>
                         </div>
                       </div>
 

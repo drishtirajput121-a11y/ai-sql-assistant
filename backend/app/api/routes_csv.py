@@ -40,6 +40,39 @@ def _is_sensitive(col_name: str) -> bool:
     return any(pattern in col_lower for pattern in SENSITIVE_PATTERNS)
 
 
+def mask_sensitive_csv_rows(
+    tables_used: list[str],
+    columns: list[str],
+    rows: list[dict],
+    db: Session,
+    workspace_id: Optional[str],
+    user_id: str,
+) -> None:
+    """Mask columns marked sensitive on any referenced CSV uploads in-place."""
+    if not rows or not columns:
+        return
+    sens_set: set[str] = set()
+    for t in tables_used:
+        if t.startswith("csv_"):
+            q = db.query(CsvUpload).filter(CsvUpload.table_name == t)
+            if workspace_id:
+                q = q.filter(CsvUpload.workspace_id == workspace_id)
+            else:
+                q = q.filter(CsvUpload.user_id == user_id, CsvUpload.workspace_id.is_(None))
+            upload = q.first()
+            if upload and upload.sensitive_columns:
+                try:
+                    sens_set.update(s.lower().strip() for s in json.loads(upload.sensitive_columns))
+                except Exception:
+                    pass
+    if not sens_set:
+        return
+    for r in rows:
+        for col in columns:
+            if col.split(".")[-1].lower().strip() in sens_set:
+                r[col] = "*** hidden ***"
+
+
 def _detect_type(values: list) -> str:
     non_null = [v for v in values if v is not None and v != ""]
     if not non_null:
@@ -385,9 +418,9 @@ async def upload_csv(
         pass
 
     if len(final_results) == 1:
-        single = final_results[0]
+        single = dict(final_results[0])
         single["batch"] = False
-        single["results"] = final_results
+        single["results"] = [final_results[0]]
         return single
 
     first = final_results[0]

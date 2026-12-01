@@ -38,6 +38,8 @@ export function AuthProvider({ children }) {
   const logout = useCallback(() => {
     setToken(null);
     setUser(null);
+    localStorage.removeItem("activeWorkspaceId");
+    localStorage.removeItem("workspaceScopeExplicit");
   }, []);
 
   // api.js fires this when any request comes back 401 (expired / revoked token).

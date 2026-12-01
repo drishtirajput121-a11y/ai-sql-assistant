@@ -33,8 +33,11 @@ export default function JoinWorkspacePage() {
     try {
       const res = await acceptInvite(token);
       setJoined(true);
-      // Land on the shared files' schema so a new member immediately sees what was shared.
+      // Remember the joined workspace as active and land on its shared schema.
       const wsId = res?.workspace?.id;
+      if (wsId) {
+        localStorage.setItem("activeWorkspaceId", wsId);
+      }
       setTimeout(() => navigate(wsId ? `/database-schema?workspace=${wsId}` : "/workspaces"), 2000);
     } catch (e) {
       setError(e.message || "Failed to join workspace.");

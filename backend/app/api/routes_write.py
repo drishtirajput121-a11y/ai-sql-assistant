@@ -21,10 +21,11 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db.models import QueryHistory, CsvUpload, User
+from app.db.models import QueryHistory, CsvUpload, User, Workspace
 from app.db.session import get_app_db, app_engine
 from app.auth.deps import get_current_user
-from app.api.routes_workspace import _require_admin
+from app.api.routes_csv import mask_sensitive_csv_rows
+from app.api.routes_workspace import _require_write_access, workspace_restrictions
 from app.schemas.query import (
     ChartConfig, ConfirmRequest, QueryDetails, QueryResponse, ValidationResult,
 )
@@ -129,9 +130,14 @@ def confirm_write(
     if row is None:
         raise HTTPException(404, "The pending query history was not found. Nothing was changed.")
 
+    ws_restricted_tables = None
+    ws_restricted_columns = None
     if row.workspace_id:
-        # Only the workspace owner/admin may confirm workspace data changes.
-        _require_admin(row.workspace_id, current_user, db)
+        # Admins and Analysts may confirm workspace data changes; Viewers are blocked (403).
+        m = _require_write_access(row.workspace_id, current_user, db)
+        ws = db.get(Workspace, row.workspace_id)
+        role = (m.role or "").strip().lower()
+        ws_restricted_tables, ws_restricted_columns = workspace_restrictions(ws, role, current_user.id)
 
     # Validate CSV ownership/scope independently of the query's workspace ID.
     # This prevents an admin of Workspace A from using a request associated
@@ -176,7 +182,13 @@ def confirm_write(
         workspace_id=str(row.workspace_id) if row.workspace_id else None,
     )
     allowed_tables = set(scoped_schema.keys())
-    check = write_validator.validate_write_sql(pending.sql, allowed_tables, schema=scoped_schema)
+    check = write_validator.validate_write_sql(
+        pending.sql,
+        allowed_tables,
+        schema=scoped_schema,
+        restricted_tables=ws_restricted_tables,
+        restricted_columns=ws_restricted_columns,
+    )
     if not check.passed:
         if row is not None:
             row.block_reason = check.message
@@ -269,41 +281,26 @@ def confirm_write(
     post_rows: list[dict] = []
     if pending.tables:
         primary_table = pending.tables[0]
-        try:
-            fetch_sql = f'SELECT * FROM "{primary_table}"'
-            post_columns, post_rows, _ = executor.execute_query(
-                fetch_sql,
-                max_rows=settings.max_rows_returned,
-                allowed_tables=allowed_tables,
-            )
+        if not ws_restricted_tables or primary_table.lower() not in ws_restricted_tables:
+            try:
+                fetch_sql = f'SELECT * FROM "{primary_table}"'
+                post_columns, post_rows, _ = executor.execute_query(
+                    fetch_sql,
+                    max_rows=settings.max_rows_returned,
+                    allowed_tables=allowed_tables,
+                )
 
-            # Mask sensitive columns (e.g. password, token, or user-hidden columns)
-            sens_set = set()
-            for t in pending.tables:
-                if t.startswith("csv_"):
-                    upload_query = db.query(CsvUpload).filter(CsvUpload.table_name == t)
-                    if row.workspace_id:
-                        upload_query = upload_query.filter(CsvUpload.workspace_id == row.workspace_id)
-                    else:
-                        upload_query = upload_query.filter(
-                            CsvUpload.user_id == current_user.id,
-                            CsvUpload.workspace_id.is_(None),
-                        )
-                    upload = upload_query.first()
-                    if upload and upload.sensitive_columns:
-                        try:
-                            sens_set.update(s.lower().strip() for s in json.loads(upload.sensitive_columns))
-                        except Exception:
-                            pass
+                # Hide restricted columns for non-admins
+                if ws_restricted_columns:
+                    post_columns = [c for c in post_columns if c.split(".")[-1].lower().strip() not in ws_restricted_columns]
+                    post_rows = [{c: r.get(c) for c in post_columns} for r in post_rows]
 
-            from app.api.routes_csv import _is_sensitive
-            for r in post_rows:
-                for col in post_columns:
-                    col_clean = col.split(".")[-1].lower().strip()
-                    if col_clean in sens_set or _is_sensitive(col_clean):
-                        r[col] = "*** hidden ***"
-        except Exception:
-            pass
+                # Mask sensitive columns configured on CSV tables (case-insensitive)
+                mask_sensitive_csv_rows(
+                    pending.tables, post_columns, post_rows, db, row.workspace_id, current_user.id
+                )
+            except Exception:
+                pass
 
     return QueryResponse(
         intro=f"Done — {affected} row{'s' if affected != 1 else ''} deleted in total."

@@ -5,7 +5,7 @@ const MAX_HEIGHT = 160; // px (~6 lines); beyond this the box scrolls inside its
 
 // prefill: text to drop into the box (e.g. a sample query or a past question).
 // onPrefillUsed: called once it has been applied so the parent can clear it.
-export default function ChatInput({ onSend, prefill, onPrefillUsed }) {
+export default function ChatInput({ onSend, prefill, onPrefillUsed, placeholder = "Ask a question in natural language..." }) {
   const [value, setValue] = useState("");
   const inputRef = useRef(null);
 
@@ -59,7 +59,7 @@ export default function ChatInput({ onSend, prefill, onPrefillUsed }) {
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={handleKeyDown}
-        placeholder="Ask a question in natural language..."
+        placeholder={placeholder}
         className="scrollbar-thin my-2 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-sm leading-6 text-slate-700 placeholder:text-slate-400 focus:outline-none"
       />
 

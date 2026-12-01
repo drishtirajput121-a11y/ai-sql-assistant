@@ -73,7 +73,7 @@ def ensure_app_schema_is_current() -> None:
                     id TEXT PRIMARY KEY,
                     workspace_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
-                    role TEXT NOT NULL DEFAULT 'analyst',
+                    role TEXT NOT NULL DEFAULT 'viewer',
                     joined_at TIMESTAMP
                 )
             """))
@@ -86,7 +86,7 @@ def ensure_app_schema_is_current() -> None:
                     workspace_id TEXT NOT NULL,
                     token TEXT NOT NULL UNIQUE,
                     created_by TEXT NOT NULL,
-                    role TEXT NOT NULL DEFAULT 'analyst',
+                    role TEXT NOT NULL DEFAULT 'viewer',
                     expires_at TIMESTAMP,
                     used_by TEXT,
                     created_at TIMESTAMP

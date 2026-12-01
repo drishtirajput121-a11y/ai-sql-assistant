@@ -3,9 +3,9 @@ import { X, Copy, Check, Mail } from "lucide-react";
 import { createWorkspaceInvite } from "../../services/api";
 
 const ROLES = [
-  { value: "viewer", label: "Viewer", desc: "Can view results and history" },
-  { value: "analyst", label: "Analyst", desc: "Can run queries and view history" },
-  { value: "admin", label: "Admin", desc: "Full access, can invite members" },
+  { value: "viewer", label: "Viewer", desc: "Read-only — can view data, schemas and history (cannot modify)" },
+  { value: "analyst", label: "Analyst", desc: "Can view and modify data (SELECT, INSERT, UPDATE, DELETE)" },
+  { value: "admin", label: "Admin", desc: "Full access — manage workspace, files, members & data" },
 ];
 
 export default function ShareWorkspaceModal({ workspaceId, onClose }) {
